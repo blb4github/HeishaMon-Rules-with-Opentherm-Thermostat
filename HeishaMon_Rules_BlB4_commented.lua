@@ -48,8 +48,9 @@ on System#Boot then
 	#piCorrection = 0;
 	#piStepTime = -1;					-- -1 = PI handover not active
 	-- Default to autonomous weekly comfort; clear temporary overrides.
-	gpio(34, 0);
-	gpio(35, 0);
+	gpio(34, 0);						-- gpio 34 functions as ComfortSkip, it will suppress the default Wednesday DHW comfort check/run
+	gpio(35, 0);						-- gpio 35 functions as ComfortExtra, it will enable a DHW comfort check/run on any day 
+
 	setTimer(1,10);
 end
 
