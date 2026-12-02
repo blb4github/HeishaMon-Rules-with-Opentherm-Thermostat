@@ -2,7 +2,7 @@
 
 These are the rules I use to control a Panasonic heat pump with an OpenTherm thermostat. They are tailored to my installation; use them as inspiration and adapt the settings and integration to your own system.
 
-## Current version: 2611.19 (2026-11-21)
+## Current version: 2612.01 (2026-12-02; candidate)
 
 See [CHANGELOG.md](CHANGELOG.md) for the changes in each published version.
 
@@ -111,6 +111,10 @@ The loadable and commented 2611.16 files have matching executable code. Other Ru
 
 The author reports **2611.19 running on HeishaMon**. Its longer-term compressor cycling, room comfort, DHW/defrost and target-write acknowledgement still require field observation; see the single combined [changelog entry](CHANGELOG.md).
 
+### DHW comfort overrides (2612.01)
+
+Configure unused GPIO34 and GPIO35 as outputs (no physical load). GPIO33 is unchanged. GPIO34=1 suppresses only the default Wednesday comfort check; GPIO35=1 enables the same comfort check on any day, overriding Skip. The normal temperature, start-hour, defrost and DHW-enable conditions still apply. Regular DHW and sterilization conditions are independent. Both pins are cleared at Rules boot; timer 2 clears GPIO34 on a day change, and timer 5 clears GPIO35 when it requests a DHW run. Extra is consumed on request, not confirmed completion; externally initiated DHW is not covered by this reset. HA commands must be non-retained. Send Skip immediately after midnight and reapply after the first timer-2 day rollover (e.g. 00:02), as the rollover can clear an earlier command. A late skip may allow one comfort run; without HA the default is weekly. Verify GPIO status feedback, boot defaults and bytecode acceptance on the target firmware before deployment. No firmware change or new timer/global variable is intended.
+
 ## OpenTherm room values
 
 The room setpoint and current room temperature are transported as their normal OpenTherm values instead of encoding room temperature in `maxRelativeModulation`.
@@ -167,7 +171,7 @@ This is **an initialisation-order guard**, not a three-minute ban on lowering th
 
 1. Save a copy of your existing rules and check the settings and integration above.
 2. Load the contents of `HeishaMon_Rules_BlB4.lua` into the HeishaMon rules editor, without Markdown fences.
-3. Check the boot log for `BLB Heishamon_rules_2611.16.lua`. If some inputs are not ready, look for `timer=1: waiting for HP / OT values` and confirm the periodic timers start once initialization succeeds. Check the Rules engine supports more than 127 variable slots and `gpio(33)`.
+3. Check the boot log for `BLB Heishamon_rules_2612.01.lua`. If some inputs are not ready, look for `timer=1: waiting for HP / OT values` and confirm the periodic timers start once initialization succeeds. Check the Rules engine supports more than 127 variable slots and `gpio(33)`.
 4. Verify that `#OutsideTemp` and `#HPStateP` are numeric, `?roomTempSet` and `?roomTemp` contain the intended values, and unwanted repeated `@SetHeatpump` commands do not occur.
 5. Monitor real operation, including heat-pump starts, compressor frequency, target temperature and defrosts. A successful load does not by itself validate physical control behavior.
 

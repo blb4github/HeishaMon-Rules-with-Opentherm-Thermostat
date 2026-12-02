@@ -1,5 +1,17 @@
 # Changelog
 
+## 2612.01 — 2026-12-02 (candidate)
+
+- GPIO34 suppresses only the standard Wednesday comfort check; GPIO35 enables an additional comfort check and overrides GPIO34.
+- Both reset on Rules boot; GPIO34 resets on calendar-day change in timer 2 using the existing #Time; GPIO35 resets when timer 5 requests any DHW run.
+- Regular DHW, sterilization, start-hour and temperature logic are unchanged. No extra timers or global variables. See README for midnight race and on-device validation requirements.
+- Static source comparison performed; firmware compile/jump-limit and physical validation pending.
+
+## 2611.20 — locally deployed baseline (reported 2026-12-02)
+
+- Replace exponential cooling-request filtering with a bounded linear increment/decrement of 0.1 per 30-second sample. Preserve -1 boot sentinel and timer 4 rounding. No additional rounding introduced.
+- Author supplied both annotated and running sources; executable comparison matches. This release was not previously published on main.
+
 ## 2611.19 — 2026-11-21 (combined 2611.17–2611.19 changes since 2611.16)
 
 **Status:** The author reports 2611.19 running on HeishaMon. This entry consolidates the three locally tested iterations, without separate 2611.17/2611.18 changelog entries.

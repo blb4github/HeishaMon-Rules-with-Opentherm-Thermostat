@@ -1,6 +1,6 @@
 -- This is the maintained source file; generate a loadable version with the minify tool. https://github.com/klaashoekstra94/heishamon_rules_minify
--- Version: 2611.19 (pump-duty writes, room overshoot delay and shared room threshold)
--- Requires the HeishaMon Rules build supporting more than 127 variables and GPIO33.
+-- Version: 2612.01 (DHW comfort overrides via GPIO34 and GPIO35)
+-- Requires the HeishaMon Rules build supporting more than 127 variables and GPIO33/34/35 configured for the intended use.
 
 --[[
 Overview:	Control a Panasonic WH-MDC07J3E5 for heating, cooling and DHW using HeishaMon, an Evohome OpenTherm thermostat via OTGW and selected Home
@@ -24,7 +24,7 @@ Result:		Selected # state variables; starts timer=1.
 Called by:	System boot; timer=1 is first scheduled after 10 seconds.
 rule 01]]
 on System#Boot then
-	print('BLB Heishamon_rules_2611.19.lua');
+	print('BLB Heishamon_rules_2612.01.lua');
 	-- Initialize state without reading unavailable boot-time inputs.
 	#chStateMin = -1;					-- Signed minutes: on > 0, off < 0
 	#chEnableChangeTime = -1;
@@ -43,10 +43,14 @@ on System#Boot then
 	#rtDelta = 0;						-- Actual room temperature minus setpoint
 	#rtHighStartTime = -1;					-- room-temperature overshoot timer
 	#rtUpperThreshold = 0.21;  				-- Allowed room temperature overshoot (°C)
-	-- Initialize room-overshoot timing and the common threshold; start PI with no accumulated correction.
+	-- Start the PI with no accumulated correction.
 	#piIntegral = 0;
 	#piCorrection = 0;
 	#piStepTime = -1;					-- -1 = PI handover not active
+	-- Default to autonomous weekly comfort; clear temporary overrides.
+	gpio(34, 0);						-- gpio 34 functions as ComfortSkip, it will suppress the default Wednesday DHW comfort check/run
+	gpio(35, 0);						-- gpio 35 functions as ComfortExtra, it will enable a DHW comfort check/run on any day 
+
 	setTimer(1,10);
 end
 
@@ -57,7 +61,7 @@ Purpose:	Initialize live state once the required heat-pump and OpenTherm values 
 Explanation:	Eight required inputs are checked with isset(). If an input is missing, initialization retries after five seconds; the other periodic timers are
 		scheduled only on the successful branch. The current operating mode, heat-pump state, room values and baseline target are copied into controller
 		state. If the compressor is already running, state 2 and a 1999-second sentinel avoid treating it as a fresh start. A DHW valve state detected
-		at startup uses #hwState = 3. The existing timer-start order is retained; timer 6 starts after 47 rather than 40 seconds to reduce simultaneous pump and target writes.
+		at startup uses #hwState = 3. The existing timer-start order and delays are retained.
 Result:		Initial # state from live inputs; schedules timers 2 through 10.
 Called by:	System#Boot after 10 seconds; retries every 5 seconds until ready.
 rule 02]]
@@ -118,6 +122,10 @@ Called by:	Scheduled from timer=1 after 10 seconds; repeats every 60 seconds.
 rule 03]]
 on timer=2 then
 	setTimer(2,60);
+	-- Clear yesterday's skip before updating the day-relative clock.
+	if floor(#Time / 1440) != %day then
+		gpio(34, 0);
+	end
 	#Time = %day * 1440 + %hour * 60 + %minute;
 	-- Correct the elapsed duration for the wrap at the end of a week.
 	$cpElapsedMin = (#Time - #cpStateChangeTime + 10080) % 10080;
@@ -257,7 +265,7 @@ end
 --[[
 timer=4:	OpenTherm thermostat (heating and cooling)
 Purpose:	Control the requested heat-pump state and operating mode for heating and cooling.
-Explanation:	Heating uses filtered #chEnable, room-temperature deviation, a 10-minute above-threshold dwell check, compressor run/off time, outside temperature and time-of-day conditions. #hpHeatingMode, DHW
+Explanation:	Heating uses filtered #chEnable, room-temperature deviation, compressor run/off time, outside temperature and time-of-day conditions. #hpHeatingMode, DHW
 		and defrost conditions determine whether heating control is allowed. $chOverNight covers 23:00–02:59. $chRestartAllowed avoids prolonged
 		inactivity when heating is requested and the compressor has been off for more than 60 minutes. Cooling follows #clEnable (filtered in
 		timer=8). Cooling setpoints are limited by the requested temperature and outlet-temperature safeguards. #hpStateReq and #hpModeReq are requests; timer=8
@@ -348,10 +356,12 @@ on timer=5 then
 		$hwLowOrDrop = @DHW_Temp <= (@DHW_Target_Temp + @DHW_Heat_Delta - 5) || @DHW_Temp < (#hwTempLast - 5);
 		-- Scheduled request considers the sterilization day and comfort day.
 		$hwScheduleEligible = (%day == #hwSterilizationDay && @DHW_Temp < 50) ||
-				(%day == #hwComfortDay && @DHW_Temp < (@DHW_Target_Temp - 3)) || (@DHW_Temp < (@DHW_Target_Temp + @DHW_Heat_Delta));
+				(((%day == #hwComfortDay && gpio(34) != 1) || gpio(35) == 1) && @DHW_Temp < (@DHW_Target_Temp - 3)) || (@DHW_Temp < (@DHW_Target_Temp + @DHW_Heat_Delta));
 		-- Start a new Rules-controlled DHW run only if the valve is in heating position.
 		if #hwState < 1 && @ThreeWay_Valve_State == 0 && ( ($hwDeepLow) || (%hour >= 9 && ($hwLowOrDrop)) ||
 			(%hour == $hwStartHour && ($hwScheduleEligible)) ) then
+			-- Any Rules-initiated DHW request consumes the extra comfort request.
+			gpio(35, 0);
 			#hwState = 2;									-- Rules-initiated DHW run
 			-- Save operating state and heat-pump state for restoration after DHW.
 			#hpModePrev = @Operating_Mode_State;
@@ -397,13 +407,12 @@ Purpose:	Adapt maximum pump duty to operating mode and hydraulic conditions.
 Explanation:	DHW permits a high pump duty, with a small reduction near the end of a run. Cooling uses a fixed duty. When the heat pump is on but the
 		compressor is idle, duty is based on @Heat_Delta. During heating, desired flow depends on outside temperature. Low flow may request a small
 		increase to avoid E62; otherwise the calculated flow and pump-speed/flow ratio govern adjustment. The resulting duty has a minimum of 82 and is
-		sent only if different; during normal heating with adequate flow, unnecessary changes are suppressed unless actual pump duty reaches either the existing or proposed limit.
-Result:		Possibly @SetMaxPumpDuty; local $puLimitCheck, $puMaxDuty and $puFlowTarget.
-Called by:	Scheduled from timer=1 after 47 seconds; repeats every 60 seconds.
+		sent only if different.
+Result:		Possibly @SetMaxPumpDuty; local $puMaxDuty and $puFlowTarget.
+Called by:	Scheduled from timer=1 after 40 seconds; repeats every 60 seconds.
 rule 10]]
 on timer=6 then
 	setTimer(6, 60);
-	-- Keep original command behavior outside normal compressor heating with sufficient flow.
 	$puLimitCheck = 0;
 	$puMaxDuty = 102 - 4 * @Heat_Delta;
 	-- DHW circulation requires high pump duty but less duty near completion.
@@ -444,7 +453,6 @@ on timer=6 then
 	-- Do not reduce duty below 82 (hydraulic safeguard).
 	$puMaxDuty = max($puMaxDuty, 82);
 
-	-- Send only an effective limit change during normal heating; retain original behavior in other modes.
 	if @Max_Pump_Duty != $puMaxDuty && ($puLimitCheck == 0 || @Pump_Duty >= min(@Max_Pump_Duty, $puMaxDuty)) then
     		@SetMaxPumpDuty = $puMaxDuty;
 	end
@@ -510,12 +518,11 @@ on timer=8 then
 	?outsideTemp = round(#hpOutsideTemp);
 	?dhwTemp = round(@DHW_Temp);
 	?dhwSetpoint = @DHW_Target_Temp;
-	-- Low-pass filter cooling requests to suppress short glitches.
-	#clEnable = #clEnable + 0.1 * (?CoolingEnable - #clEnable);
+	-- Linear filter cooling requests to suppress short glitches.
+	#clEnable = min(max(#clEnable + 0.2 * (?CoolingEnable - 0.5), 0), 1);
 	#rtSetpoint = min(max(?roomTempSet, 10), 22);
 	#rtTemp = ?roomTemp;
 	#rtDelta = #rtTemp - #rtSetpoint;
-	-- Track continuous room-temperature overshoot for the normal 10-minute heating stop condition.
 	if #rtDelta > #rtUpperThreshold then
 		if #rtHighStartTime == -1 then
 			#rtHighStartTime = #Time;
