@@ -1,5 +1,12 @@
 # Changelog
 
+## 2612.02 — 2026-12-04 (candidate)
+
+- Hold the compressor-off TaShift at -5 while `@Main_Inlet_Temp > 25` °C. This absolute inlet guard applies at all outdoor temperatures; it delays the Rules-driven target increase, not a native Panasonic start. Existing restart and heat-demand conditions remain unchanged.
+- In `TaShift` and `TaShift2`, change the direct overshoot correction from `ceil(@Main_Outlet_Temp) - 2` to `ceil(@Main_Outlet_Temp - 1.8)`. This avoids a correction to exactly 2 °C overshoot at integer outlet temperatures. The PI-phase 1 °C step cap and Zone 2 override are retained.
+- Motivated by the reported short starts at 13:45 and 22:01 on 4 December. The Panasonic internal stop thresholds remain hypotheses. No changes to the 3 °C trigger, 80 s sustained-overshoot timer, 130 s startup phase, DHW, `#chEnable` or other restart conditions. No new timers or variables.
+- Annotated and loadable executable token streams compared. On-device load/conditional-jump validation and field testing pending.
+
 ## 2612.01 — 2026-12-02 (candidate)
 
 - GPIO34 suppresses only the standard Wednesday comfort check; GPIO35 enables an additional comfort check and overrides GPIO34.
