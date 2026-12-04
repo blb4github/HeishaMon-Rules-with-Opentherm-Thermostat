@@ -1,5 +1,5 @@
 -- This is the maintained source file; generate a loadable version with the minify tool. https://github.com/klaashoekstra94/heishamon_rules_minify
--- Version: 2612.01 (DHW comfort overrides via GPIO34 and GPIO35)
+-- Version: 2612.02 (compressor restart inlet guard and direct overshoot correction)
 -- Requires the HeishaMon Rules build supporting more than 127 variables and GPIO33/34/35 configured for the intended use.
 
 --[[
@@ -24,7 +24,7 @@ Result:		Selected # state variables; starts timer=1.
 Called by:	System boot; timer=1 is first scheduled after 10 seconds.
 rule 01]]
 on System#Boot then
-	print('BLB Heishamon_rules_2612.01.lua');
+	print('BLB Heishamon_rules_2612.02.lua');
 	-- Initialize state without reading unavailable boot-time inputs.
 	#chStateMin = -1;					-- Signed minutes: on > 0, off < 0
 	#chEnableChangeTime = -1;
@@ -239,12 +239,12 @@ on TaShift then
 			elseif #taDeltaSec >= 80 then
 				#taShift = ceil(@Main_Outlet_Temp - 1.8 - $wcAdjusted);
 			end
-			-- Protect immediately against a larger outlet-temperature overshoot.
+			-- Protect immediately against a larger outlet-temperature overshoot; aim below 2 C.
 			if #taDelta >= 3 then
-				#taShift = ceil(@Main_Outlet_Temp) - 2 - $wcAdjusted;
+				#taShift = ceil(@Main_Outlet_Temp - 1.8) - $wcAdjusted;
 			end
-		-- When the compressor is off, force low target or neutral target by conditions.
-		elseif (%hour < 7 || %hour > 22 || #rtDelta > #rtUpperThreshold) then
+		-- When the compressor is off, hold the low target while inlet exceeds 25 C or existing hold conditions apply.
+		elseif (%hour < 7 || %hour > 22 || #rtDelta > #rtUpperThreshold || @Main_Inlet_Temp > 25) then
 			#taShift = -5;
 		elseif #cpRunMin > (-2 * #hpOutsideTemp - 30) && (#rtDelta > 0.1 || (#rtDelta > -0.15 && #taShift == -5)) then
 			#taShift = -5;
@@ -746,8 +746,8 @@ on TaShift2($wcAdjusted) then
 				#taZ1ReqTemp = max(#taZ1ReqTemp, min(@Z1_Heat_Request_Temp + 1, ceil(@Main_Outlet_Temp - 1.8)));
 				#piStepTime = #Time;
 			end
-			if #taDelta >= 3 && ceil(@Main_Outlet_Temp) - 2 > @Z1_Heat_Request_Temp then
-				#taZ1ReqTemp = max(#taZ1ReqTemp, min(@Z1_Heat_Request_Temp + 1, ceil(@Main_Outlet_Temp) - 2));
+			if #taDelta >= 3 && ceil(@Main_Outlet_Temp - 1.8) > @Z1_Heat_Request_Temp then
+				#taZ1ReqTemp = max(#taZ1ReqTemp, min(@Z1_Heat_Request_Temp + 1, ceil(@Main_Outlet_Temp - 1.8)));
 				#piStepTime = #Time;
 			end
 		end
