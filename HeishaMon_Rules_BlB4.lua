@@ -1,5 +1,5 @@
 on System#Boot then
-	print('BLB Heishamon_rules_2612.01.lua');
+	print('BLB Heishamon_rules_2612.02.lua');
 	#chStateMin = -1;
 	#chEnableChangeTime = -1;
 	#otCHOffStartTime = -1;
@@ -130,9 +130,9 @@ on TaShift then
 				#taShift = ceil(@Main_Outlet_Temp - 1.8 - $wcAdjusted);
 			end
 			if #taDelta >= 3 then
-				#taShift = ceil(@Main_Outlet_Temp) - 2 - $wcAdjusted;
+				#taShift = ceil(@Main_Outlet_Temp - 1.8) - $wcAdjusted;
 			end
-		elseif (%hour < 7 || %hour > 22 || #rtDelta > #rtUpperThreshold) then
+		elseif (%hour < 7 || %hour > 22 || #rtDelta > #rtUpperThreshold || @Main_Inlet_Temp > 25) then
 			#taShift = -5;
 		elseif #cpRunMin > (-2 * #hpOutsideTemp - 30) && (#rtDelta > 0.1 || (#rtDelta > -0.15 && #taShift == -5)) then
 			#taShift = -5;
@@ -458,8 +458,8 @@ on TaShift2($wcAdjusted) then
 				#taZ1ReqTemp = max(#taZ1ReqTemp, min(@Z1_Heat_Request_Temp + 1, ceil(@Main_Outlet_Temp - 1.8)));
 				#piStepTime = #Time;
 			end
-			if #taDelta >= 3 && ceil(@Main_Outlet_Temp) - 2 > @Z1_Heat_Request_Temp then
-				#taZ1ReqTemp = max(#taZ1ReqTemp, min(@Z1_Heat_Request_Temp + 1, ceil(@Main_Outlet_Temp) - 2));
+			if #taDelta >= 3 && ceil(@Main_Outlet_Temp - 1.8) > @Z1_Heat_Request_Temp then
+				#taZ1ReqTemp = max(#taZ1ReqTemp, min(@Z1_Heat_Request_Temp + 1, ceil(@Main_Outlet_Temp - 1.8)));
 				#piStepTime = #Time;
 			end
 		end
