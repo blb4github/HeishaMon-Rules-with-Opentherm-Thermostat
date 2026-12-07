@@ -1,5 +1,5 @@
 on System#Boot then
-	print('BLB Heishamon_rules_2612.02.lua');
+	print('BLB Heishamon_rules_2612.03.lua');
 	#chStateMin = -1;
 	#chEnableChangeTime = -1;
 	#otCHOffStartTime = -1;
@@ -17,6 +17,8 @@ on System#Boot then
 	#rtHighStartTime = -1;
 	#rtUpperThreshold = 0.21;
 	#piIntegral = 0;
+	#piRtPrev = -1;
+	#piRtTrend = 0;
 	#piCorrection = 0;
 	#piStepTime = -1;
 	gpio(34, 0);
@@ -392,22 +394,34 @@ on timer=9 then
 	setTimer(9,300);
 	$piKp = 1.2;
 	$piKi = 0.05;
+	$piKd = 3;
+	$piAlpha = 0.08;
 	$piIMin = -5;
 	$piIMax = 5;
 	$piMin = -5;
 	$piMax = 5;
-	if #hwState < 1 && @ThreeWay_Valve_State == 0 && ?roomTempSet > 12 && #rtSetpoint > 12 then
+	if #hwState < 1 && @ThreeWay_Valve_State == 0 && ?roomTempSet > 12 && #rtSetpoint > 12 && isset(#rtTemp) && #rtTemp > 0 then
 		$piError = #rtSetpoint - #rtTemp;
 		$piP = $piKp * $piError;
+		if #piRtPrev > 0 then
+			#piRtTrend = #piRtTrend * (1 - $piAlpha) + (#rtTemp - #piRtPrev) * 12 * $piAlpha;
+		else
+			#piRtTrend = 0;
+		end
+		#piRtPrev = #rtTemp;
+		$piD = min(max(0 - $piKd * #piRtTrend, -1), 1);
 		if #chEnable == 1 && #hpHeatingMode == 1 && #hwState < 2 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 && #rtDelta <= #rtUpperThreshold then
 			$piIntegralNext = min(max(#piIntegral + $piKi * $piError, $piIMin), $piIMax);
-			$piCandidate = $piP + $piIntegralNext;
+			$piCandidate = $piP + $piIntegralNext + $piD;
 			if ($piCandidate <= $piMax || $piError <= 0) && ($piCandidate >= $piMin || $piError >= 0) then
 				#piIntegral = $piIntegralNext;
 			end
 		end
-		$piOutput = $piP + #piIntegral;
+		$piOutput = $piP + #piIntegral + $piD;
 		#piCorrection = round(min(max($piOutput, $piMin), $piMax));
+	else
+		#piRtPrev = -1;
+		#piRtTrend = 0;
 	end
 end
 on timer=10 then
@@ -443,7 +457,7 @@ on TaShift2($wcAdjusted) then
 				#taZ1ReqTemp = min(@Z1_Heat_Request_Temp + 1, $wcAdjusted + #piCorrection);
 			elseif $wcAdjusted + #piCorrection < @Z1_Heat_Request_Temp then
 				#taZ1ReqTemp = max(@Z1_Heat_Request_Temp - 1, $wcAdjusted + #piCorrection);
-				if @Main_Outlet_Temp > #taZ1ReqTemp + 0.8 then
+				if @Main_Outlet_Temp > #taZ1ReqTemp + 1.8 then
 					#taZ1ReqTemp = @Z1_Heat_Request_Temp;
 				end
 			else

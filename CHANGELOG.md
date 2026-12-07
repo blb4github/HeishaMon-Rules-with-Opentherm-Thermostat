@@ -1,5 +1,12 @@
 # Changelog
 
+## 2612.03 — 2026-12-07 (candidate)
+
+- Issue #21: combine filtered room-temperature PID and relaxed downward target margin to investigate lower-load modulation before room overshoot stops.
+- Timer 9: preserve Kp 1.2, Ki 0.05, existing integration eligibility and ±5 °C limits. Add measurement derivative with Kd 3 h, EMA alpha 0.08 at 5 min and ±1 °C clamp; include D in conditional anti-windup and total output. Reset derivative history at boot and suspended/invalid samples; seed first valid sample without a kick. Hold integral and correction during DHW as before.
+- TaShift2: increase maximum outlet overshoot relative to proposed downward target from 0.8 to 1.8 °C; preserve 1 °C step and other overshoot/start protections.
+- Two additional globals, no new timers. Static executable equivalence checked; device parser/jump-limit and physical validation pending.
+
 ## 2612.02 — 2026-12-04 (candidate)
 
 - Hold the compressor-off TaShift at -5 while `@Main_Inlet_Temp > 25` °C. This absolute inlet guard applies at all outdoor temperatures; it delays the Rules-driven target increase, not a native Panasonic start. Existing restart and heat-demand conditions remain unchanged.
