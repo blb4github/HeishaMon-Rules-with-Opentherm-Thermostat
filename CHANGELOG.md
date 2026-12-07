@@ -1,5 +1,11 @@
 # Changelog
 
+## 2612.04 — 2026-12-08 (candidate)
+
+- GPIO36 Schedule Anticipation: initialize OFF; exactly 1 shifts all four temperature-dependent timer-4 start thresholds down by 0.3 °C and raises the timer-8 sustained overshoot threshold from 0.21 to 0.51 °C. GPIO OFF retains 2612.03 behavior.
+- Preserve the 07:00 exception, absolute 1.5 °C stop condition, 10-minute overshoot delay, existing start/restart eligibility, HEMS Dim hysteresis, PID, TaShift, DHW, cooling and defrost. No new globals or timers; two new local variables. No watchdog or timeout.
+- HA schedule evaluation is separate (PET10-infrastructuur#15). Static source equivalence and start/stop threshold checks performed; firmware parser and field tests pending.
+
 ## 2612.03 — 2026-12-07 (candidate)
 
 - Issue #21: combine filtered room-temperature PID and relaxed downward target margin to investigate lower-load modulation before room overshoot stops.
