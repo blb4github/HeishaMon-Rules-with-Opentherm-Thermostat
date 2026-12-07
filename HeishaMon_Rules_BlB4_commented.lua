@@ -1,5 +1,5 @@
 -- This is the maintained source file; generate a loadable version with the minify tool. https://github.com/klaashoekstra94/heishamon_rules_minify
--- Version: 2612.02 (compressor restart inlet guard and direct overshoot correction)
+-- Version: 2612.03 (filtered room PID and downward target margin)
 -- Requires the HeishaMon Rules build supporting more than 127 variables and GPIO33/34/35 configured for the intended use.
 
 --[[
@@ -9,7 +9,7 @@ Overview:	Control a Panasonic WH-MDC07J3E5 for heating, cooling and DHW using He
 Interfaces:	@ = heat-pump data or commands; ? = OpenTherm values; # = global Rules state; $ = local Rules variables.
 
 Operation:	Startup state is initialized in timer=1, after required inputs exist. Timer=1 schedules the periodic Rules after initialization. #wcTarget is the
-		weather-compensated baseline; timer=9 computes the room PI correction and TaShift controls the actual heating request.
+		weather-compensated baseline; timer=9 computes the room PID correction and TaShift controls the actual heating request.
 
 Installation:	Use the commented file for maintenance. Apply the minify tool when producing the firmware-loadable version.
 ]]
@@ -24,7 +24,7 @@ Result:		Selected # state variables; starts timer=1.
 Called by:	System boot; timer=1 is first scheduled after 10 seconds.
 rule 01]]
 on System#Boot then
-	print('BLB Heishamon_rules_2612.02.lua');
+	print('BLB Heishamon_rules_2612.03.lua');
 	-- Initialize state without reading unavailable boot-time inputs.
 	#chStateMin = -1;					-- Signed minutes: on > 0, off < 0
 	#chEnableChangeTime = -1;
@@ -43,8 +43,10 @@ on System#Boot then
 	#rtDelta = 0;						-- Actual room temperature minus setpoint
 	#rtHighStartTime = -1;					-- room-temperature overshoot timer
 	#rtUpperThreshold = 0.21;  				-- Allowed room temperature overshoot (°C)
-	-- Start the PI with no accumulated correction.
+	-- Start the PID with no accumulated correction or valid trend sample.
 	#piIntegral = 0;
+	#piRtPrev = -1;
+	#piRtTrend = 0;
 	#piCorrection = 0;
 	#piStepTime = -1;					-- -1 = PI handover not active
 	-- Default to autonomous weekly comfort; clear temporary overrides.
@@ -608,13 +610,14 @@ end
 
 
 --[[
-timer=9: PI room correction for TaShift
-Purpose:	Calculate room-temperature PI correction relative to #wcTarget.
+timer=9: PID room correction for TaShift
+Purpose:	Calculate room-temperature PID correction relative to #wcTarget.
 Explanation:	#rtDelta is actual room temperature minus setpoint; positive $piError means the room is too cold. Kp = 1.2; Ki = 0.05 per five minutes.
-		#piIntegral is the I contribution in degrees C, not accumulated room error. Both integral and total PI output are limited to +/-5 C. The entire
-		PI calculation pauses during DHW or while Evohome's temporary 12 C OFF setpoint is active; the previous output and integral are held. Normal
+		#piIntegral is the I contribution in degrees C, not accumulated room error. Both integral and total PID output are limited to +/-5 C. The entire
+		PID calculation pauses during DHW or while Evohome's temporary 12 C OFF setpoint is active; the previous output and integral are held; trend is reset. Normal
 		room demand resumes only when the valve is back in heating position and the normal setpoint returns. Conditional integration limits windup;
-		during other temporary heating interruptions, the P output still follows room error while the I contribution is held.
+		during other temporary heating interruptions, the P and D output still follow room error and measured temperature trend while I is held.
+		D uses the measured temperature, not setpoint error: EMA alpha 0.08 at 5 min, Kd = 3 h, clamped to +/-1 C.
 Result:		#piIntegral and #piCorrection (degrees C).
 Called by:	Scheduled from timer=1 after 55 seconds; repeats every 300 seconds.
 rule 13]]
@@ -623,28 +626,42 @@ on timer=9 then
 	-- Independent controller parameters and correction limits (in C).
 	$piKp = 1.2;												-- Proportional gain
 	$piKi = 0.05;												-- Integral gain per five-minute sample
+	$piKd = 3;												-- Derivative gain (hours)
+	$piAlpha = 0.08;											-- EMA coefficient, approximately 60 minutes
 	$piIMin = -5;												-- Minimum I contribution in C
 	$piIMax = 5;												-- Maximum I contribution in C
 	$piMin = -5;												-- Minimum total PI correction in C
 	$piMax = 5;												-- Maximum total PI correction in C
 	-- Evohome is temporarily OFF (12 C) during DHW: hold both I state and PI output.
 	-- Resume only after the valve is back, DHW has finished and the normal setpoint is restored.
-	if #hwState < 1 && @ThreeWay_Valve_State == 0 && ?roomTempSet > 12 && #rtSetpoint > 12 then
+	if #hwState < 1 && @ThreeWay_Valve_State == 0 && ?roomTempSet > 12 && #rtSetpoint > 12 && isset(#rtTemp) && #rtTemp > 0 then
 		$piError = #rtSetpoint - #rtTemp;
 		$piP = $piKp * $piError;
+		-- Derivative on measurement avoids setpoint kick; first valid sample seeds history.
+		if #piRtPrev > 0 then
+			#piRtTrend = #piRtTrend * (1 - $piAlpha) + (#rtTemp - #piRtPrev) * 12 * $piAlpha;
+		else
+			#piRtTrend = 0;
+		end
+		#piRtPrev = #rtTemp;
+		$piD = min(max(0 - $piKd * #piRtTrend, -1), 1);
 		-- Integrate only while room heating is considered available.
 		if #chEnable == 1 && #hpHeatingMode == 1 && #hwState < 2 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 && #rtDelta <= #rtUpperThreshold then
 			-- Store the I contribution itself, always limited to the set bounderies.
 			$piIntegralNext = min(max(#piIntegral + $piKi * $piError, $piIMin), $piIMax);
-			$piCandidate = $piP + $piIntegralNext;
+			$piCandidate = $piP + $piIntegralNext + $piD;
 			-- Conditional anti-windup allows unwinding but blocks further saturation.
 			if ($piCandidate <= $piMax || $piError <= 0) && ($piCandidate >= $piMin || $piError >= 0) then
 				#piIntegral = $piIntegralNext;
 			end
 		end
 		-- The I contribution is held during interruptions and setpoint changes.
-		$piOutput = $piP + #piIntegral;
+		$piOutput = $piP + #piIntegral + $piD;
 		#piCorrection = round(min(max($piOutput, $piMin), $piMax));					-- Rounded correction for TaShift
+	else
+		-- Do not differentiate across a suspended or invalid sampling interval.
+		#piRtPrev = -1;
+		#piRtTrend = 0;
 	end
 end
 
@@ -730,7 +747,8 @@ on TaShift2($wcAdjusted) then
 				#taZ1ReqTemp = min(@Z1_Heat_Request_Temp + 1, $wcAdjusted + #piCorrection);
 			elseif $wcAdjusted + #piCorrection < @Z1_Heat_Request_Temp then
 				#taZ1ReqTemp = max(@Z1_Heat_Request_Temp - 1, $wcAdjusted + #piCorrection);
-				if @Main_Outlet_Temp > #taZ1ReqTemp + 0.8 then
+				-- Permit a 1 C downward step only within the 1.8 C outlet margin.
+				if @Main_Outlet_Temp > #taZ1ReqTemp + 1.8 then
 					#taZ1ReqTemp = @Z1_Heat_Request_Temp;
 				end
 			else
