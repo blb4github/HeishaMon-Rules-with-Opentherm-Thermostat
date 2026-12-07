@@ -1,5 +1,5 @@
 on System#Boot then
-	print('BLB Heishamon_rules_2612.03.lua');
+	print('BLB Heishamon_rules_2612.04.lua');
 	#chStateMin = -1;
 	#chEnableChangeTime = -1;
 	#otCHOffStartTime = -1;
@@ -23,6 +23,7 @@ on System#Boot then
 	#piStepTime = -1;
 	gpio(34, 0);
 	gpio(35, 0);
+	gpio(36, 0);
 	setTimer(1,10);
 end
 on timer=1 then
@@ -155,8 +156,12 @@ on timer=4 then
 		if #hpHeatingMode == 1 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 then
 			$chOverNight = %hour > 22 || %hour < 3;
 			$chRestartAllowed = #chEnable && #chStateMin > 60 && #cpRunMin < -60 && $chOverNight != 1;
-			if #chEnable == 1 && (((#rtDelta < #rtUpperThreshold || %hour == 7) && #hpOutsideTemp < 11) ||
-				(#rtDelta < 1 && #hpOutsideTemp < 2) || #rtDelta < 0 || ($chRestartAllowed == 1 && #rtDelta < 2)) &&
+			$rtStartDelta = #rtDelta;
+			if gpio(36) == 1 then
+				$rtStartDelta = #rtDelta + 0.3;
+			end
+			if #chEnable == 1 && ((($rtStartDelta < #rtUpperThreshold || %hour == 7) && #hpOutsideTemp < 11) ||
+				($rtStartDelta < 1 && #hpOutsideTemp < 2) || $rtStartDelta < 0 || ($chRestartAllowed == 1 && $rtStartDelta < 2)) &&
 				#hpStateReq != 1 then
 				#hpStateReq = 1;
 			elseif ((#rtHighStartTime >= 0 && (#Time - #rtHighStartTime + 10080) % 10080 >= 10 &&
@@ -315,7 +320,11 @@ on timer=8 then
 	#rtSetpoint = min(max(?roomTempSet, 10), 22);
 	#rtTemp = ?roomTemp;
 	#rtDelta = #rtTemp - #rtSetpoint;
-	if #rtDelta > #rtUpperThreshold then
+	$rtStopThreshold = #rtUpperThreshold;
+	if gpio(36) == 1 then
+		$rtStopThreshold = #rtUpperThreshold + 0.3;
+	end
+	if #rtDelta > $rtStopThreshold then
 		if #rtHighStartTime == -1 then
 			#rtHighStartTime = #Time;
 		end
