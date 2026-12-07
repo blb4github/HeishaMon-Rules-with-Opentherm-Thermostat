@@ -2,7 +2,7 @@
 
 These are the rules I use to control a Panasonic heat pump with an OpenTherm thermostat. They are tailored to my installation; use them as inspiration and adapt the settings and integration to your own system.
 
-## Current version: 2612.02 (2026-12-04; candidate)
+## Current version: 2612.03 (2026-12-07; candidate)
 
 See [CHANGELOG.md](CHANGELOG.md) for the changes in each published version.
 
@@ -30,9 +30,13 @@ The `.lua` extension is a filename convention: these files use the **HeishaMon r
 3. Schedule DHW and sterilisation runs, with additional tank-temperature triggers and restoration of the previous operating mode/state.
 4. Synchronise heat-pump temperatures and operating status with OpenTherm.
 5. Control heating demand using filtered `chEnable`, room-temperature difference, outside temperature and runtime conditions.
-6. Calculate weather compensation and use TaShift with room-temperature PI correction to adjust the heating target and support longer compressor runs.
+6. Calculate weather compensation and use TaShift with room-temperature PID correction to adjust the heating target and support longer compressor runs.
 7. Control cooling using Home Assistant/OpenTherm enable and water-temperature requests.
 8. Handle the weekly clock rollover in compressor and thermostat elapsed-time calculations.
+
+### Room PID correction (2612.03)
+
+Timer 9 retains Kp = 1.2 and Ki = 0.05 per five-minute sample. The derivative acts on measured room temperature, using an EMA of the hourly temperature trend (alpha = 0.08, approximately 60 min), Kd = 3 h and a ±1 °C D clamp. The total output remains limited to ±5 °C and rounded; conditional anti-windup includes D. Boot and suspended/invalid samples reset trend history; the first valid sample seeds it without a derivative impulse. During DHW the previous integral and correction remain held. TaShift2 permits a downward 1 °C target step only when outlet is no more than 1.8 °C above the proposed target (previously 0.8 °C). Existing handover timing and active overshoot protection remain unchanged. Candidate tuning requires on-device and field validation; a lower compressor frequency is not guaranteed.
 
 ### TaShift/PI handover (introduced in 2611.06)
 
