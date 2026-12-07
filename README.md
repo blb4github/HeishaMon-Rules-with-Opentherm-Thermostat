@@ -2,7 +2,7 @@
 
 These are the rules I use to control a Panasonic heat pump with an OpenTherm thermostat. They are tailored to my installation; use them as inspiration and adapt the settings and integration to your own system.
 
-## Current version: 2612.03 (2026-12-07; candidate)
+## Current version: 2612.04 (2026-12-08; candidate)
 
 See [CHANGELOG.md](CHANGELOG.md) for the changes in each published version.
 
@@ -33,6 +33,12 @@ The `.lua` extension is a filename convention: these files use the **HeishaMon r
 6. Calculate weather compensation and use TaShift with room-temperature PID correction to adjust the heating target and support longer compressor runs.
 7. Control cooling using Home Assistant/OpenTherm enable and water-temperature requests.
 8. Handle the weekly clock rollover in compressor and thermostat elapsed-time calculations.
+
+### Schedule Anticipation (GPIO36, 2612.04)
+
+Configure GPIO36 as an unused output with Rules access and MQTT command/state support. GPIO36 is initialized OFF at Rules boot. Exactly 1 enables an additional 0.3 °C comfort margin; all other values use the normal thresholds. In timer 4, the four temperature-dependent start thresholds (0.21, 1, 0 and 2 °C) become −0.09, 0.70, −0.30 and 1.70 °C respectively. The 07:00 exception and all other demand, timing, outdoor-temperature and restart eligibility checks remain unchanged. In timer 8, the sustained room-overshoot timer uses 0.51 °C instead of 0.21 °C; the existing 10-minute stop delay is unchanged. The absolute 1.5 °C stop condition, PID, HEMS Dim hysteresis, compressor-off TaShift, DHW, defrost and cooling are unchanged. Timer 8 evaluates the stop threshold every 30 seconds; timer 4 evaluates starts every 60 seconds. No additional globals, timers, watchdog or timeout. If HA leaves GPIO36 ON, only these bounded margins remain active; normal autonomous protections still apply.
+
+HA schedule logic is separate (blb4github/PET10-infrastructuur#15): within 60 minutes of the next scheduled switchpoint, request ON if the next setpoint rises and current room temperature exceeds the actual setpoint, or if it falls and room temperature is below the actual setpoint; otherwise OFF. No room-setpoint manipulation. Reapply desired state on HA restart; use non-retained commands. Verify pin mapping, boot/reconnect behavior and firmware parser acceptance on the target device. This PR implements the Rules only.
 
 ### Room PID correction (2612.03)
 
@@ -183,7 +189,7 @@ This is **an initialisation-order guard**, not a three-minute ban on lowering th
 
 1. Save a copy of your existing rules and check the settings and integration above.
 2. Load the contents of `HeishaMon_Rules_BlB4.lua` into the HeishaMon rules editor, without Markdown fences.
-3. Check the boot log for `BLB Heishamon_rules_2612.02.lua`. If some inputs are not ready, look for `timer=1: waiting for HP / OT values` and confirm the periodic timers start once initialization succeeds. Check the Rules engine supports more than 127 variable slots and `gpio(33)`.
+3. Check the boot log for `BLB Heishamon_rules_2612.04.lua`. If some inputs are not ready, look for `timer=1: waiting for HP / OT values` and confirm the periodic timers start once initialization succeeds. Check the Rules engine supports more than 127 variable slots and `gpio(33)`.
 4. Verify that `#OutsideTemp` and `#HPStateP` are numeric, `?roomTempSet` and `?roomTemp` contain the intended values, and unwanted repeated `@SetHeatpump` commands do not occur.
 5. Monitor real operation, including heat-pump starts, compressor frequency, target temperature and defrosts. A successful load does not by itself validate physical control behavior.
 

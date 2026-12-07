@@ -1,6 +1,6 @@
 -- This is the maintained source file; generate a loadable version with the minify tool. https://github.com/klaashoekstra94/heishamon_rules_minify
--- Version: 2612.03 (filtered room PID and downward target margin)
--- Requires the HeishaMon Rules build supporting more than 127 variables and GPIO33/34/35 configured for the intended use.
+-- Version: 2612.04 (GPIO36 schedule anticipation)
+-- Requires the HeishaMon Rules build supporting more than 127 variables and GPIO33/34/35/36 configured for the intended use.
 
 --[[
 Overview:	Control a Panasonic WH-MDC07J3E5 for heating, cooling and DHW using HeishaMon, an Evohome OpenTherm thermostat via OTGW and selected Home
@@ -24,7 +24,7 @@ Result:		Selected # state variables; starts timer=1.
 Called by:	System boot; timer=1 is first scheduled after 10 seconds.
 rule 01]]
 on System#Boot then
-	print('BLB Heishamon_rules_2612.03.lua');
+	print('BLB Heishamon_rules_2612.04.lua');
 	-- Initialize state without reading unavailable boot-time inputs.
 	#chStateMin = -1;					-- Signed minutes: on > 0, off < 0
 	#chEnableChangeTime = -1;
@@ -53,6 +53,7 @@ on System#Boot then
 	gpio(34, 0);						-- gpio 34 functions as ComfortSkip, it will suppress the default Wednesday DHW comfort check/run
 	gpio(35, 0);						-- gpio 35 functions as ComfortExtra, it will enable a DHW comfort check/run on any day 
 
+	gpio(36, 0);								-- Schedule Anticipation: default to normal comfort margins
 	setTimer(1,10);
 end
 
@@ -285,8 +286,13 @@ on timer=4 then
 			$chRestartAllowed = #chEnable && #chStateMin > 60 && #cpRunMin < -60 && $chOverNight != 1;
 
 			-- Start heating when heat is requested and at least one room/outside temperature condition is met.
-			if #chEnable == 1 && (((#rtDelta < #rtUpperThreshold || %hour == 7) && #hpOutsideTemp < 11) ||
-				(#rtDelta < 1 && #hpOutsideTemp < 2) || #rtDelta < 0 || ($chRestartAllowed == 1 && #rtDelta < 2)) &&
+			$rtStartDelta = #rtDelta;
+			if gpio(36) == 1 then
+				$rtStartDelta = #rtDelta + 0.3;
+			end
+			-- Schedule Anticipation lowers only the temperature-dependent start thresholds by 0.3 C.
+			if #chEnable == 1 && ((($rtStartDelta < #rtUpperThreshold || %hour == 7) && #hpOutsideTemp < 11) ||
+				($rtStartDelta < 1 && #hpOutsideTemp < 2) || $rtStartDelta < 0 || ($chRestartAllowed == 1 && $rtStartDelta < 2)) &&
 				#hpStateReq != 1 then
 				#hpStateReq = 1;										-- Request heat pump ON
 
@@ -525,7 +531,12 @@ on timer=8 then
 	#rtSetpoint = min(max(?roomTempSet, 10), 22);
 	#rtTemp = ?roomTemp;
 	#rtDelta = #rtTemp - #rtSetpoint;
-	if #rtDelta > #rtUpperThreshold then
+	$rtStopThreshold = #rtUpperThreshold;
+	if gpio(36) == 1 then
+		$rtStopThreshold = #rtUpperThreshold + 0.3;
+	end
+	-- Schedule Anticipation widens only the sustained room-overshoot stop threshold.
+	if #rtDelta > $rtStopThreshold then
 		if #rtHighStartTime == -1 then
 			#rtHighStartTime = #Time;
 		end
