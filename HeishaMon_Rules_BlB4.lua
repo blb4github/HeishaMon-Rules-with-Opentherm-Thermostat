@@ -1,5 +1,5 @@
 on System#Boot then
-	print('BLB Heishamon_rules_2612.04.lua');
+	print('BLB Heishamon_rules_2612.05.lua');
 	#chStateMin = -1;
 	#chEnableChangeTime = -1;
 	#otCHOffStartTime = -1;
@@ -419,7 +419,7 @@ on timer=9 then
 		end
 		#piRtPrev = #rtTemp;
 		$piD = min(max(0 - $piKd * #piRtTrend, -1), 1);
-		if #chEnable == 1 && #hpHeatingMode == 1 && #hwState < 2 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 && #rtDelta <= #rtUpperThreshold then
+		if #chEnable == 1 && #hpHeatingMode == 1 && #hwState < 2 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 then
 			$piIntegralNext = min(max(#piIntegral + $piKi * $piError, $piIMin), $piIMax);
 			$piCandidate = $piP + $piIntegralNext + $piD;
 			if ($piCandidate <= $piMax || $piError <= 0) && ($piCandidate >= $piMin || $piError >= 0) then
