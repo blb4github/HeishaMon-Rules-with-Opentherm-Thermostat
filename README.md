@@ -2,7 +2,7 @@
 
 These are the rules I use to control a Panasonic heat pump with an OpenTherm thermostat. They are tailored to my installation; use them as inspiration and adapt the settings and integration to your own system.
 
-## Current version: 2612.04 (2026-12-08; candidate)
+## Current version: 2612.05 (2026-12-09; candidate)
 
 See [CHANGELOG.md](CHANGELOG.md) for the changes in each published version.
 
@@ -33,6 +33,10 @@ The `.lua` extension is a filename convention: these files use the **HeishaMon r
 6. Calculate weather compensation and use TaShift with room-temperature PID correction to adjust the heating target and support longer compressor runs.
 7. Control cooling using Home Assistant/OpenTherm enable and water-temperature requests.
 8. Handle the weekly clock rollover in compressor and thermostat elapsed-time calculations.
+
+### Integral eligibility (2612.05)
+
+Timer 9 no longer requires `#rtDelta <= #rtUpperThreshold` to integrate. This condition originated in 2611.01 as a proxy for living-room heat availability (not a valve measurement), and was changed from 0.2 to 0.21 °C in 2611.19. It also prevented a positive I term from decreasing when the room was more than 0.21 °C above target, particularly relevant with GPIO36 allowing sustained heating up to the widened 0.51 °C stop threshold. Remove the condition entirely (option A): signed integral adjustment is allowed above the threshold, including negative I if justified. The existing aggregate demand, heating mode, DHW, valve and defrost conditions, outer PID validity gate, conditional output anti-windup, I and total output clamps, gains, rounding and timing are unchanged. Retain I overnight and across interruptions to preserve correction of structural weather-curve mismatch; no daily reset or decay. The original concern remains: other zones may demand heat with the living-room valve closed, so monitor negative integral accumulation and comfort under that condition. This is a candidate refinement, not evidence that every observed target variation is caused by I. See #26.
 
 ### Schedule Anticipation (GPIO36, 2612.04)
 
@@ -189,7 +193,7 @@ This is **an initialisation-order guard**, not a three-minute ban on lowering th
 
 1. Save a copy of your existing rules and check the settings and integration above.
 2. Load the contents of `HeishaMon_Rules_BlB4.lua` into the HeishaMon rules editor, without Markdown fences.
-3. Check the boot log for `BLB Heishamon_rules_2612.04.lua`. If some inputs are not ready, look for `timer=1: waiting for HP / OT values` and confirm the periodic timers start once initialization succeeds. Check the Rules engine supports more than 127 variable slots and `gpio(33)`.
+3. Check the boot log for `BLB Heishamon_rules_2612.05.lua`. If some inputs are not ready, look for `timer=1: waiting for HP / OT values` and confirm the periodic timers start once initialization succeeds. Check the Rules engine supports more than 127 variable slots and `gpio(33)`.
 4. Verify that `#OutsideTemp` and `#HPStateP` are numeric, `?roomTempSet` and `?roomTemp` contain the intended values, and unwanted repeated `@SetHeatpump` commands do not occur.
 5. Monitor real operation, including heat-pump starts, compressor frequency, target temperature and defrosts. A successful load does not by itself validate physical control behavior.
 
