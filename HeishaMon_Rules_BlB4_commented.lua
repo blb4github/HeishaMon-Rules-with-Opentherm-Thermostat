@@ -1,5 +1,5 @@
 -- This is the maintained source file; generate a loadable version with the minify tool. https://github.com/klaashoekstra94/heishamon_rules_minify
--- Version: 2612.04 (GPIO36 schedule anticipation)
+-- Version: 2612.05 (room PID integral eligibility)
 -- Requires the HeishaMon Rules build supporting more than 127 variables and GPIO33/34/35/36 configured for the intended use.
 
 --[[
@@ -24,7 +24,7 @@ Result:		Selected # state variables; starts timer=1.
 Called by:	System boot; timer=1 is first scheduled after 10 seconds.
 rule 01]]
 on System#Boot then
-	print('BLB Heishamon_rules_2612.04.lua');
+	print('BLB Heishamon_rules_2612.05.lua');
 	-- Initialize state without reading unavailable boot-time inputs.
 	#chStateMin = -1;					-- Signed minutes: on > 0, off < 0
 	#chEnableChangeTime = -1;
@@ -656,8 +656,9 @@ on timer=9 then
 		end
 		#piRtPrev = #rtTemp;
 		$piD = min(max(0 - $piKd * #piRtTrend, -1), 1);
-		-- Integrate only while room heating is considered available.
-		if #chEnable == 1 && #hpHeatingMode == 1 && #hwState < 2 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 && #rtDelta <= #rtUpperThreshold then
+		-- Integrate only while room heating is considered available; allow negative error above the normal stop threshold.
+		-- Room overshoot alone does not establish that the living-room valve is closed.
+		if #chEnable == 1 && #hpHeatingMode == 1 && #hwState < 2 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 then
 			-- Store the I contribution itself, always limited to the set bounderies.
 			$piIntegralNext = min(max(#piIntegral + $piKi * $piError, $piIMin), $piIMax);
 			$piCandidate = $piP + $piIntegralNext + $piD;
