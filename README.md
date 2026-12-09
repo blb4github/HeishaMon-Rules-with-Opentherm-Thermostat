@@ -34,6 +34,10 @@ The `.lua` extension is a filename convention: these files use the **HeishaMon r
 7. Control cooling using Home Assistant/OpenTherm enable and water-temperature requests.
 8. Handle the weekly clock rollover in compressor and thermostat elapsed-time calculations.
 
+### PID Controller naming (2612.05)
+
+The current controller uses the two-letter functional prefix `pc` (PID Controller), replacing `pi` in all five global and fourteen local identifiers, including `#pcCorrection`, `#pcIntegral`, `#pcStepTime`, `$pcKp`, `$pcKi` and `$pcKd`. Only names and current source comments change; the historical PI sections below retain their original terminology and identifiers. See [naming convention](docs/RULES-NAMING-CONVENTION.md). External diagnostics that refer to old `pi` variable names must use the new names.
+
 ### Integral eligibility (2612.05)
 
 Timer 9 no longer requires `#rtDelta <= #rtUpperThreshold` to integrate. This condition originated in 2611.01 as a proxy for living-room heat availability (not a valve measurement), and was changed from 0.2 to 0.21 °C in 2611.19. It also prevented a positive I term from decreasing when the room was more than 0.21 °C above target, particularly relevant with GPIO36 allowing sustained heating up to the widened 0.51 °C stop threshold. Remove the condition entirely (option A): signed integral adjustment is allowed above the threshold, including negative I if justified. The existing aggregate demand, heating mode, DHW, valve and defrost conditions, outer PID validity gate, conditional output anti-windup, I and total output clamps, gains, rounding and timing are unchanged. Retain I overnight and across interruptions to preserve correction of structural weather-curve mismatch; no daily reset or decay. The original concern remains: other zones may demand heat with the living-room valve closed, so monitor negative integral accumulation and comfort under that condition. This is a candidate refinement, not evidence that every observed target variation is caused by I. See #26.
