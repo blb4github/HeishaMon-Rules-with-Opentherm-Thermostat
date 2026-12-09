@@ -2,6 +2,8 @@
 
 ## 2612.05 — 2026-12-09 (candidate)
 
+- Naming: replace the `pi` prefix with `pc` (PID Controller) in all 19 controller variables (5 global, 14 local). Update current source comments and naming glossary; historical release descriptions remain unchanged. No additional executable change after reverse mapping, no new variable slots or timers.
+
 - Timer 9: remove only the room-temperature upper-threshold condition from integral eligibility (option A, #26). The former proxy for room heat availability also blocked negative integration above +0.21 °C. With GPIO36 anticipation the room may remain above that threshold while heating continues. Allow signed integral adjustment whenever all other existing conditions permit, subject to unchanged anti-windup and ±5 °C clamps.
 - Preserve overnight/temporary-interruption I hold to retain structural weather-curve correction. Kp, Ki, Kd, EMA, output rounding, all timing, TaShift, HEMS, GPIO36 and start/stop logic unchanged. Monitor possible negative I accumulation when other zones demand heat but the living room does not. No new variables or timers. Static executable equivalence checked; device and field validation pending.
 
