@@ -1,5 +1,5 @@
 on System#Boot then
-	print('BLB Heishamon_rules_2612.05.lua');
+	print('BLB Heishamon_rules_2612.06.lua');
 	#chStateMin = -1;
 	#chEnableChangeTime = -1;
 	#otCHOffStartTime = -1;
@@ -409,9 +409,7 @@ on timer=9 then
 	$pcIMax = 5;
 	$pcMin = -5;
 	$pcMax = 5;
-	if #hwState < 1 && @ThreeWay_Valve_State == 0 && ?roomTempSet > 12 && #rtSetpoint > 12 && isset(#rtTemp) && #rtTemp > 0 then
-		$pcError = #rtSetpoint - #rtTemp;
-		$pcP = $pcKp * $pcError;
+	if isset(?roomTemp) && isset(#rtTemp) && #rtTemp > 0 then
 		if #pcRtPrev > 0 then
 			#pcRtTrend = #pcRtTrend * (1 - $pcAlpha) + (#rtTemp - #pcRtPrev) * 12 * $pcAlpha;
 		else
@@ -419,15 +417,19 @@ on timer=9 then
 		end
 		#pcRtPrev = #rtTemp;
 		$pcD = min(max(0 - $pcKd * #pcRtTrend, -1), 1);
-		if #chEnable == 1 && #hpHeatingMode == 1 && #hwState < 2 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 then
-			$pcIntegralNext = min(max(#pcIntegral + $pcKi * $pcError, $pcIMin), $pcIMax);
-			$pcCandidate = $pcP + $pcIntegralNext + $pcD;
-			if ($pcCandidate <= $pcMax || $pcError <= 0) && ($pcCandidate >= $pcMin || $pcError >= 0) then
-				#pcIntegral = $pcIntegralNext;
+		if isset(?roomTempSet) && isset(#rtSetpoint) && ?roomTempSet > 0 then
+			$pcError = #rtSetpoint - #rtTemp;
+			$pcP = $pcKp * $pcError;
+			if #cpState > 0 && #hpHeatingMode == 1 && #hwState < 1 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 then
+				$pcIntegralNext = min(max(#pcIntegral + $pcKi * $pcError, $pcIMin), $pcIMax);
+				$pcCandidate = $pcP + $pcIntegralNext + $pcD;
+				if ($pcCandidate <= $pcMax || $pcError <= 0) && ($pcCandidate >= $pcMin || $pcError >= 0) then
+					#pcIntegral = $pcIntegralNext;
+				end
 			end
+			$pcOutput = $pcP + #pcIntegral + $pcD;
+			#pcCorrection = round(min(max($pcOutput, $pcMin), $pcMax));
 		end
-		$pcOutput = $pcP + #pcIntegral + $pcD;
-		#pcCorrection = round(min(max($pcOutput, $pcMin), $pcMax));
 	else
 		#pcRtPrev = -1;
 		#pcRtTrend = 0;
