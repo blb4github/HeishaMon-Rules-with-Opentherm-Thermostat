@@ -1,5 +1,5 @@
 -- This is the maintained source file; generate a loadable version with the minify tool. https://github.com/klaashoekstra94/heishamon_rules_minify
--- Version: 2612.05 (room PID integral eligibility)
+-- Version: 2612.06 (compressor-based integral hold)
 -- Requires the HeishaMon Rules build supporting more than 127 variables and GPIO33/34/35/36 configured for the intended use.
 
 --[[
@@ -24,7 +24,7 @@ Result:		Selected # state variables; starts timer=1.
 Called by:	System boot; timer=1 is first scheduled after 10 seconds.
 rule 01]]
 on System#Boot then
-	print('BLB Heishamon_rules_2612.05.lua');
+	print('BLB Heishamon_rules_2612.06.lua');
 	-- Initialize state without reading unavailable boot-time inputs.
 	#chStateMin = -1;					-- Signed minutes: on > 0, off < 0
 	#chEnableChangeTime = -1;
@@ -622,33 +622,28 @@ end
 
 --[[
 timer=9: PID room correction for TaShift
-Purpose:	Calculate room-temperature PID correction relative to #wcTarget.
-Explanation:	#rtDelta is actual room temperature minus setpoint; positive $pcError means the room is too cold. Kp = 1.2; Ki = 0.05 per five minutes.
-		#pcIntegral is the I contribution in degrees C, not accumulated room error. Both integral and total PID output are limited to +/-5 C. The entire
-		PID calculation pauses during DHW or while Evohome's temporary 12 C OFF setpoint is active; the previous output and integral are held; trend is reset. Normal
-		room demand resumes only when the valve is back in heating position and the normal setpoint returns. Conditional integration limits windup;
-		during other temporary heating interruptions, the P and D output still follow room error and measured temperature trend while I is held.
-		D uses the measured temperature, not setpoint error: EMA alpha 0.08 at 5 min, Kd = 3 h, clamped to +/-1 C.
-Result:		#pcIntegral and #pcCorrection (degrees C).
-Called by:	Scheduled from timer=1 after 55 seconds; repeats every 300 seconds.
+Purpose: Calculate room-temperature PID correction relative to #wcTarget.
+Explanation: P follows room error; D follows measured room temperature continuously, independent of heat-pump operation.
+        I integrates only during actual space-heating compressor operation; otherwise retain its previous contribution.
+        The HA DHW automation now temporarily closes HR92 zones individually, leaving the living-room setpoint unchanged.
+        Kp = 1.2; Ki = 0.05 per five minutes; D uses EMA alpha 0.08, Kd = 3 h and a +/-1 C clamp.
+        Integral and total output limits remain +/-5 C; conditional anti-windup is unchanged.
+Result: #pcIntegral and #pcCorrection (degrees C).
+Called by: Scheduled from timer=1 after 55 seconds; repeats every 300 seconds.
 rule 13]]
 on timer=9 then
 	setTimer(9,300);
 	-- Independent controller parameters and correction limits (in C).
-	$pcKp = 1.2;												-- Proportional gain
-	$pcKi = 0.05;												-- Integral gain per five-minute sample
-	$pcKd = 3;												-- Derivative gain (hours)
-	$pcAlpha = 0.08;											-- EMA coefficient, approximately 60 minutes
-	$pcIMin = -5;												-- Minimum I contribution in C
-	$pcIMax = 5;												-- Maximum I contribution in C
-	$pcMin = -5;												-- Minimum total PID correction in C
-	$pcMax = 5;												-- Maximum total PID correction in C
-	-- Evohome is temporarily OFF (12 C) during DHW: hold both I state and PID output.
-	-- Resume only after the valve is back, DHW has finished and the normal setpoint is restored.
-	if #hwState < 1 && @ThreeWay_Valve_State == 0 && ?roomTempSet > 12 && #rtSetpoint > 12 && isset(#rtTemp) && #rtTemp > 0 then
-		$pcError = #rtSetpoint - #rtTemp;
-		$pcP = $pcKp * $pcError;
-		-- Derivative on measurement avoids setpoint kick; first valid sample seeds history.
+	$pcKp = 1.2;
+	$pcKi = 0.05;
+	$pcKd = 3;
+	$pcAlpha = 0.08;
+	$pcIMin = -5;
+	$pcIMax = 5;
+	$pcMin = -5;
+	$pcMax = 5;
+	-- D depends only on valid room temperature, not on the operating mode.
+	if isset(?roomTemp) && isset(#rtTemp) && #rtTemp > 0 then
 		if #pcRtPrev > 0 then
 			#pcRtTrend = #pcRtTrend * (1 - $pcAlpha) + (#rtTemp - #pcRtPrev) * 12 * $pcAlpha;
 		else
@@ -656,22 +651,24 @@ on timer=9 then
 		end
 		#pcRtPrev = #rtTemp;
 		$pcD = min(max(0 - $pcKd * #pcRtTrend, -1), 1);
-		-- Integrate only while room heating is considered available; allow negative error above the normal stop threshold.
-		-- Room overshoot alone does not establish that the living-room valve is closed.
-		if #chEnable == 1 && #hpHeatingMode == 1 && #hwState < 2 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 then
-			-- Store the I contribution itself, always limited to the set bounderies.
-			$pcIntegralNext = min(max(#pcIntegral + $pcKi * $pcError, $pcIMin), $pcIMax);
-			$pcCandidate = $pcP + $pcIntegralNext + $pcD;
-			-- Conditional anti-windup allows unwinding but blocks further saturation.
-			if ($pcCandidate <= $pcMax || $pcError <= 0) && ($pcCandidate >= $pcMin || $pcError >= 0) then
-				#pcIntegral = $pcIntegralNext;
+		-- P and total correction require a valid setpoint.
+		if isset(?roomTempSet) && isset(#rtSetpoint) && ?roomTempSet > 0 then
+			$pcError = #rtSetpoint - #rtTemp;
+			$pcP = $pcKp * $pcError;
+			-- Integral hold unless the compressor is running for space heating.
+			if #cpState > 0 && #hpHeatingMode == 1 && #hwState < 1 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 then
+				$pcIntegralNext = min(max(#pcIntegral + $pcKi * $pcError, $pcIMin), $pcIMax);
+				$pcCandidate = $pcP + $pcIntegralNext + $pcD;
+				-- Conditional anti-windup allows unwinding but blocks further saturation.
+				if ($pcCandidate <= $pcMax || $pcError <= 0) && ($pcCandidate >= $pcMin || $pcError >= 0) then
+					#pcIntegral = $pcIntegralNext;
+				end
 			end
+			$pcOutput = $pcP + #pcIntegral + $pcD;
+			#pcCorrection = round(min(max($pcOutput, $pcMin), $pcMax));
 		end
-		-- The I contribution is held during interruptions and setpoint changes.
-		$pcOutput = $pcP + #pcIntegral + $pcD;
-		#pcCorrection = round(min(max($pcOutput, $pcMin), $pcMax));					-- Rounded correction for TaShift
 	else
-		-- Do not differentiate across a suspended or invalid sampling interval.
+		-- Invalid room-temperature sample: do not differentiate across the gap.
 		#pcRtPrev = -1;
 		#pcRtTrend = 0;
 	end
