@@ -1,5 +1,5 @@
 on System#Boot then
-	print('BLB Heishamon_rules_2612.04.lua');
+	print('BLB Heishamon_rules_2612.05.lua');
 	#chStateMin = -1;
 	#chEnableChangeTime = -1;
 	#otCHOffStartTime = -1;
@@ -16,11 +16,11 @@ on System#Boot then
 	#rtDelta = 0;
 	#rtHighStartTime = -1;
 	#rtUpperThreshold = 0.21;
-	#piIntegral = 0;
-	#piRtPrev = -1;
-	#piRtTrend = 0;
-	#piCorrection = 0;
-	#piStepTime = -1;
+	#pcIntegral = 0;
+	#pcRtPrev = -1;
+	#pcRtTrend = 0;
+	#pcCorrection = 0;
+	#pcStepTime = -1;
 	gpio(34, 0);
 	gpio(35, 0);
 	gpio(36, 0);
@@ -41,7 +41,7 @@ on timer=1 then
 		#wcTarget = @Z1_Heat_Request_Temp;
 		if @Compressor_Freq > 18 then
 			#cpState = 2;
-			#piStepTime = #Time;
+			#pcStepTime = #Time;
 			#cpRunSec = 1999;
 		else
 			#cpState = 0;
@@ -84,14 +84,14 @@ on @Compressor_Freq then
 		#cpState = 1;
 		#cpRunSec = 0;
 		#cpRunMin = 0;
-		#piStepTime = -1;
+		#pcStepTime = -1;
 		setTimer(11,1);
 	elseif @Compressor_Freq < 10 && #cpState > 0 then
 		#cpStateChangeTime = #Time;
 		#cpState = 0;
 		#cpRunMin = 0;
 		#taDeltaSec = 0;
-		#piStepTime = -1;
+		#pcStepTime = -1;
 	end
 end
 on @Main_Outlet_Temp then
@@ -109,7 +109,7 @@ on timer=3 then
 end
 on TaShift then
 	if @Defrosting_State == 1 then
-		#piStepTime = -1;
+		#pcStepTime = -1;
 	end
 	#taDefrostAllowed = @Defrosting_State == 0 || (@Pump_Flow > 5 && @Pump_Flow < 30);
 	if #hpHeatingMode == 1 && @ThreeWay_Valve_State == 0 && #hwState < 2 && #taDefrostAllowed == 1 then
@@ -118,11 +118,11 @@ on TaShift then
 			#taDelta = @Main_Outlet_Temp - @Z1_Heat_Request_Temp;
 			if #hpOutsideTemp > 7 && #cpRunSec < 130 && #cpRunSec != -1 then
 				#taShift = ceil(@Main_Outlet_Temp) - 3 - $wcAdjusted;
-			elseif @Compressor_Freq < 21 && max(#piCorrection,
+			elseif @Compressor_Freq < 21 && max(#pcCorrection,
 				ceil(@Main_Outlet_Temp - 1.9 - $wcAdjusted)) < #taShift then
 				print('no #taShift required');
 			else
-				#taShift = max(#piCorrection,ceil(@Main_Outlet_Temp - 1.9 - $wcAdjusted));
+				#taShift = max(#pcCorrection,ceil(@Main_Outlet_Temp - 1.9 - $wcAdjusted));
 			end
 			if #taDelta < 2 then
 				#taDeltaSec = 0;
@@ -236,7 +236,7 @@ on timer=5 then
 				#hpStateReq = #hpStatePrev;
 				#hpStatePrev = 1;
 				#hwState = 0;
-				#piStepTime = -1;
+				#pcStepTime = -1;
 				#taDeltaSec = 0;
 				#taDelta = 0;
 			end
@@ -401,36 +401,36 @@ on timer=8 then
 end
 on timer=9 then
 	setTimer(9,300);
-	$piKp = 1.2;
-	$piKi = 0.05;
-	$piKd = 3;
-	$piAlpha = 0.08;
-	$piIMin = -5;
-	$piIMax = 5;
-	$piMin = -5;
-	$piMax = 5;
+	$pcKp = 1.2;
+	$pcKi = 0.05;
+	$pcKd = 3;
+	$pcAlpha = 0.08;
+	$pcIMin = -5;
+	$pcIMax = 5;
+	$pcMin = -5;
+	$pcMax = 5;
 	if #hwState < 1 && @ThreeWay_Valve_State == 0 && ?roomTempSet > 12 && #rtSetpoint > 12 && isset(#rtTemp) && #rtTemp > 0 then
-		$piError = #rtSetpoint - #rtTemp;
-		$piP = $piKp * $piError;
-		if #piRtPrev > 0 then
-			#piRtTrend = #piRtTrend * (1 - $piAlpha) + (#rtTemp - #piRtPrev) * 12 * $piAlpha;
+		$pcError = #rtSetpoint - #rtTemp;
+		$pcP = $pcKp * $pcError;
+		if #pcRtPrev > 0 then
+			#pcRtTrend = #pcRtTrend * (1 - $pcAlpha) + (#rtTemp - #pcRtPrev) * 12 * $pcAlpha;
 		else
-			#piRtTrend = 0;
+			#pcRtTrend = 0;
 		end
-		#piRtPrev = #rtTemp;
-		$piD = min(max(0 - $piKd * #piRtTrend, -1), 1);
-		if #chEnable == 1 && #hpHeatingMode == 1 && #hwState < 2 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 && #rtDelta <= #rtUpperThreshold then
-			$piIntegralNext = min(max(#piIntegral + $piKi * $piError, $piIMin), $piIMax);
-			$piCandidate = $piP + $piIntegralNext + $piD;
-			if ($piCandidate <= $piMax || $piError <= 0) && ($piCandidate >= $piMin || $piError >= 0) then
-				#piIntegral = $piIntegralNext;
+		#pcRtPrev = #rtTemp;
+		$pcD = min(max(0 - $pcKd * #pcRtTrend, -1), 1);
+		if #chEnable == 1 && #hpHeatingMode == 1 && #hwState < 2 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 then
+			$pcIntegralNext = min(max(#pcIntegral + $pcKi * $pcError, $pcIMin), $pcIMax);
+			$pcCandidate = $pcP + $pcIntegralNext + $pcD;
+			if ($pcCandidate <= $pcMax || $pcError <= 0) && ($pcCandidate >= $pcMin || $pcError >= 0) then
+				#pcIntegral = $pcIntegralNext;
 			end
 		end
-		$piOutput = $piP + #piIntegral + $piD;
-		#piCorrection = round(min(max($piOutput, $piMin), $piMax));
+		$pcOutput = $pcP + #pcIntegral + $pcD;
+		#pcCorrection = round(min(max($pcOutput, $pcMin), $pcMax));
 	else
-		#piRtPrev = -1;
-		#piRtTrend = 0;
+		#pcRtPrev = -1;
+		#pcRtTrend = 0;
 	end
 end
 on timer=10 then
@@ -455,35 +455,35 @@ on timer=12 then
 end
 on TaShift2($wcAdjusted) then
 	if #cpState > 0 && @Defrosting_State == 0 && @Z2_Heat_Request_Temp <= 25 then
-		if #piStepTime >= 0 then
+		if #pcStepTime >= 0 then
 			#taZ1ReqTemp = @Z1_Heat_Request_Temp;
 		end
-		if (#hpOutsideTemp <= 7 || #cpRunSec >= 130 || #cpRunSec == -1) && ((#piStepTime < 0 &&
-				(#cpRunMin >= 15 || (#cpRunMin >= 2 && @Compressor_Freq <= #cpFreqTarget))) || (#piStepTime >= 0 &&
-				((#Time - #piStepTime + 10080) % 10080 >= 15 || ((#Time - #piStepTime + 10080) % 10080 >= 10 &&
+		if (#hpOutsideTemp <= 7 || #cpRunSec >= 130 || #cpRunSec == -1) && ((#pcStepTime < 0 &&
+				(#cpRunMin >= 15 || (#cpRunMin >= 2 && @Compressor_Freq <= #cpFreqTarget))) || (#pcStepTime >= 0 &&
+				((#Time - #pcStepTime + 10080) % 10080 >= 15 || ((#Time - #pcStepTime + 10080) % 10080 >= 10 &&
 				@Compressor_Freq <= #cpFreqTarget)))) then
-			if $wcAdjusted + #piCorrection > @Z1_Heat_Request_Temp then
-				#taZ1ReqTemp = min(@Z1_Heat_Request_Temp + 1, $wcAdjusted + #piCorrection);
-			elseif $wcAdjusted + #piCorrection < @Z1_Heat_Request_Temp then
-				#taZ1ReqTemp = max(@Z1_Heat_Request_Temp - 1, $wcAdjusted + #piCorrection);
+			if $wcAdjusted + #pcCorrection > @Z1_Heat_Request_Temp then
+				#taZ1ReqTemp = min(@Z1_Heat_Request_Temp + 1, $wcAdjusted + #pcCorrection);
+			elseif $wcAdjusted + #pcCorrection < @Z1_Heat_Request_Temp then
+				#taZ1ReqTemp = max(@Z1_Heat_Request_Temp - 1, $wcAdjusted + #pcCorrection);
 				if @Main_Outlet_Temp > #taZ1ReqTemp + 1.8 then
 					#taZ1ReqTemp = @Z1_Heat_Request_Temp;
 				end
 			else
 				#taZ1ReqTemp = @Z1_Heat_Request_Temp;
 			end
-			if #piStepTime < 0 || #taZ1ReqTemp != @Z1_Heat_Request_Temp then
-				#piStepTime = #Time;
+			if #pcStepTime < 0 || #taZ1ReqTemp != @Z1_Heat_Request_Temp then
+				#pcStepTime = #Time;
 			end
 		end
-		if #piStepTime >= 0 then
+		if #pcStepTime >= 0 then
 			if #taDeltaSec >= 80 && ceil(@Main_Outlet_Temp - 1.8) > @Z1_Heat_Request_Temp then
 				#taZ1ReqTemp = max(#taZ1ReqTemp, min(@Z1_Heat_Request_Temp + 1, ceil(@Main_Outlet_Temp - 1.8)));
-				#piStepTime = #Time;
+				#pcStepTime = #Time;
 			end
 			if #taDelta >= 3 && ceil(@Main_Outlet_Temp - 1.8) > @Z1_Heat_Request_Temp then
 				#taZ1ReqTemp = max(#taZ1ReqTemp, min(@Z1_Heat_Request_Temp + 1, ceil(@Main_Outlet_Temp - 1.8)));
-				#piStepTime = #Time;
+				#pcStepTime = #Time;
 			end
 		end
 	end
