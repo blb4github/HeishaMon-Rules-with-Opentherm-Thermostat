@@ -1,5 +1,5 @@
 -- This is the maintained source file; generate a loadable version with the minify tool. https://github.com/klaashoekstra94/heishamon_rules_minify
--- Version: 2612.06 (compressor-based integral hold)
+-- Version: 2612.07 (PID gain and DHW finishing refinement)
 -- Requires the HeishaMon Rules build supporting more than 127 variables and GPIO33/34/35/36 configured for the intended use.
 
 --[[
@@ -24,7 +24,7 @@ Result:		Selected # state variables; starts timer=1.
 Called by:	System boot; timer=1 is first scheduled after 10 seconds.
 rule 01]]
 on System#Boot then
-	print('BLB Heishamon_rules_2612.06.lua');
+	print('BLB Heishamon_rules_2612.07.lua');
 	-- Initialize state without reading unavailable boot-time inputs.
 	#chStateMin = -1;					-- Signed minutes: on > 0, off < 0
 	#chEnableChangeTime = -1;
@@ -626,7 +626,7 @@ Purpose: Calculate room-temperature PID correction relative to #wcTarget.
 Explanation: P follows room error; D follows measured room temperature continuously, independent of heat-pump operation.
         I integrates only during actual space-heating compressor operation; otherwise retain its previous contribution.
         The HA DHW automation now temporarily closes HR92 zones individually, leaving the living-room setpoint unchanged.
-        Kp = 1.2; Ki = 0.05 per five minutes; D uses EMA alpha 0.08, Kd = 3 h and a +/-1 C clamp.
+        Kp = 1.6; Ki = 0.05 per five minutes; D uses EMA alpha 0.08, Kd = 3 h and a +/-1 C clamp.
         Integral and total output limits remain +/-5 C; conditional anti-windup is unchanged.
 Result: #pcIntegral and #pcCorrection (degrees C).
 Called by: Scheduled from timer=1 after 55 seconds; repeats every 300 seconds.
@@ -634,7 +634,7 @@ rule 13]]
 on timer=9 then
 	setTimer(9,300);
 	-- Independent controller parameters and correction limits (in C).
-	$pcKp = 1.2;
+	$pcKp = 1.6;
 	$pcKi = 0.05;
 	$pcKd = 3;
 	$pcAlpha = 0.08;
@@ -655,8 +655,8 @@ on timer=9 then
 		if isset(?roomTempSet) && isset(#rtSetpoint) && ?roomTempSet > 0 then
 			$pcError = #rtSetpoint - #rtTemp;
 			$pcP = $pcKp * $pcError;
-			-- Integral hold unless the compressor is running for space heating.
-			if #cpState > 0 && #hpHeatingMode == 1 && #hwState < 1 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 then
+			-- Integral hold unless the compressor is running for space heating; allow electrical DHW finishing (#hwState = 1).
+			if #cpState > 0 && #hpHeatingMode == 1 && #hwState < 2 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 then
 				$pcIntegralNext = min(max(#pcIntegral + $pcKi * $pcError, $pcIMin), $pcIMax);
 				$pcCandidate = $pcP + $pcIntegralNext + $pcD;
 				-- Conditional anti-windup allows unwinding but blocks further saturation.
