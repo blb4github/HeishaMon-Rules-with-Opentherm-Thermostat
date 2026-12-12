@@ -1,5 +1,11 @@
 # Changelog
 
+## 2612.08 — 2026-12-12 (candidate)
+
+- Timer 9: add `#rtSetpoint >= 17` to integral eligibility. Installation convention: night setback 16 C, normal room heating at least 18 C. Hold I during active night heating as well as existing ineligible operating states. P and D continue; negative integration at normal setpoints remains allowed subject to existing anti-windup.
+- Motivation: 12 December field discussion reported negative I accumulation during early compressor heating at the night setpoint and prolonged daytime room-temperature deficit. The threshold is installation-specific, not a universal PID rule.
+- Retain Kp 1.6, Ki 0.05, Kd 3 h, EMA, limits, DHW finishing eligibility, timing and TaShift. No new variables or timers. Static executable comparison confirms only the added gate and boot version string. On-device and field validation pending; reload resets I.
+
 ## 2612.07 — 2026-12-12 (candidate)
 
 - Timer 9: increase Kp from 1.2 to 1.6 (+33%) to strengthen proportional response to room-temperature error. Keep Ki = 0.05 per five minutes, Kd = 3 h, EMA alpha = 0.08 and all limits unchanged.
