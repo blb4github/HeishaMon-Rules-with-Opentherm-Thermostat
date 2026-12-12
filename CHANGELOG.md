@@ -1,5 +1,11 @@
 # Changelog
 
+## 2612.06 — 2026-12-10 (candidate)
+
+- Timer 9: calculate P and D independent of heat-pump mode; maintain D history through DHW, defrost and compressor stops. Integrate only during actual space-heating compressor operation; otherwise hold I. Remove CH-demand and synthetic 12 C setpoint gates. Retain all gains, limits, anti-windup and timings. No new variables or timers.
+- 10 December log: I fell from -1.532 to -2.690 before morning heat production; three subsequent internal compressor stops were observed. Causal contribution is plausible, not proven. Addresses #26.
+- HA: local Ramses temporary 5 C overrides for eight HR92 zones, three-hour expiry, reset at DHW end; living-room setpoint preserved. See docs/DHW-HR92-AUTOMATION.md. Full-cycle and on-device validation pending.
+
 ## 2612.05 — 2026-12-09 (candidate)
 
 - Naming: replace the `pi` prefix with `pc` (PID Controller) in all 19 controller variables (5 global, 14 local). Update current source comments and naming glossary; historical release descriptions remain unchanged. No additional executable change after reverse mapping, no new variable slots or timers.
