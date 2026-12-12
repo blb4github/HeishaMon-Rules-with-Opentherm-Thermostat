@@ -1,5 +1,11 @@
 # Changelog
 
+## 2612.07 — 2026-12-12 (candidate)
+
+- Timer 9: increase Kp from 1.2 to 1.6 (+33%) to strengthen proportional response to room-temperature error. Keep Ki = 0.05 per five minutes, Kd = 3 h, EMA alpha = 0.08 and all limits unchanged.
+- Timer 9: change integral DHW gate from `#hwState < 1` to `#hwState < 2`, permitting integration during electrical DHW finishing when all existing space-heating compressor conditions hold. Active DHW, defrost, cooling and compressor-off still hold I.
+- Motivation: 11 December field observations discussed in #26 and PR #28: stable 2612.06 operation, weak morning response to setpoint increase and delayed I resumption during electrical DHW finishing. Static executable comparison confirms only these two functional edits plus the boot version string. No new timers or variables; on-device and field validation pending. Reload still resets I.
+
 ## 2612.06 — 2026-12-10 (candidate)
 
 - Timer 9: calculate P and D independent of heat-pump mode; maintain D history through DHW, defrost and compressor stops. Integrate only during actual space-heating compressor operation; otherwise hold I. Remove CH-demand and synthetic 12 C setpoint gates. Retain all gains, limits, anti-windup and timings. No new variables or timers.

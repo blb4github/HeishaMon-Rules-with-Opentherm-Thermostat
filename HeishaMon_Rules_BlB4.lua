@@ -1,5 +1,5 @@
 on System#Boot then
-	print('BLB Heishamon_rules_2612.06.lua');
+	print('BLB Heishamon_rules_2612.07.lua');
 	#chStateMin = -1;
 	#chEnableChangeTime = -1;
 	#otCHOffStartTime = -1;
@@ -401,7 +401,7 @@ on timer=8 then
 end
 on timer=9 then
 	setTimer(9,300);
-	$pcKp = 1.2;
+	$pcKp = 1.6;
 	$pcKi = 0.05;
 	$pcKd = 3;
 	$pcAlpha = 0.08;
@@ -420,7 +420,7 @@ on timer=9 then
 		if isset(?roomTempSet) && isset(#rtSetpoint) && ?roomTempSet > 0 then
 			$pcError = #rtSetpoint - #rtTemp;
 			$pcP = $pcKp * $pcError;
-			if #cpState > 0 && #hpHeatingMode == 1 && #hwState < 1 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 then
+			if #cpState > 0 && #hpHeatingMode == 1 && #hwState < 2 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 then
 				$pcIntegralNext = min(max(#pcIntegral + $pcKi * $pcError, $pcIMin), $pcIMax);
 				$pcCandidate = $pcP + $pcIntegralNext + $pcD;
 				if ($pcCandidate <= $pcMax || $pcError <= 0) && ($pcCandidate >= $pcMin || $pcError >= 0) then
