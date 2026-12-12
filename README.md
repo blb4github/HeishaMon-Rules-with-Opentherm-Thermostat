@@ -2,7 +2,7 @@
 
 These are the rules I use to control a Panasonic heat pump with an OpenTherm thermostat. They are tailored to my installation; use them as inspiration and adapt the settings and integration to your own system.
 
-## Current version: 2612.07 (2026-12-12; candidate)
+## Current version: 2612.08 (2026-12-12; candidate)
 
 See [CHANGELOG.md](CHANGELOG.md) for the changes in each published version.
 
@@ -34,11 +34,17 @@ The `.lua` extension is a filename convention: these files use the **HeishaMon r
 7. Control cooling using Home Assistant/OpenTherm enable and water-temperature requests.
 8. Handle the weekly clock rollover in compressor and thermostat elapsed-time calculations.
 
+### Night setback integral hold (2612.08)
+
+Timer 9 adds `#rtSetpoint >= 17` to the existing integral eligibility gate. Installation convention confirmed by the author: night setback is 16 C and normal living-room heating uses 18 C or higher. The 17 C boundary is installation-specific and must be reconsidered if that convention changes. This prevents negative integral accumulation when heating other rooms or starting early while the night setpoint remains active. P and D continue normally; negative integration during normal heating remains permitted subject to existing anti-windup. No time window, new variables or timers. Kp = 1.6, Ki = 0.05, Kd = 3 h, EMA, limits, DHW finishing eligibility, TaShift and all other control logic remain unchanged.
+
+The 12 December field discussion identified negative I accumulation during early HEAT operation at the 16 C night setpoint and prolonged room-temperature deficit afterwards. The author confirmed 2612.07 was loaded and running. 2612.08 compilation and field validation are pending; verify I hold during active night heating and resumption at normal setpoint, including signed integration and stable compressor operation. Reload still initializes I to zero.
+
 ### PID gain and DHW finishing refinement (2612.07)
 
 Timer 9 raises Kp from 1.2 to 1.6 (+33%) to improve response to room error and setpoint steps. Integral eligibility changes from `#hwState < 1` to `#hwState < 2`: electrical DHW finishing/sterilization no longer blocks integration when the compressor is actually providing space heating. All other eligibility checks, Ki, Kd, EMA, limits, anti-windup, timers and TaShift remain unchanged. No new variables or timers. Loading the Rules resets the integral to zero, as before; account for this when comparing field behavior.
 
-The author reported 2612.06 loaded and running on 10 December; the 11 December field discussion reports stable heating, overnight and DHW integral hold and a preserved living-room setpoint. It also identified delayed integration during electrical DHW finishing and weak response to a morning setpoint increase. These observations motivate the two changes; 2612.07 device compilation and field validation are pending. Physical HR92 closure and defrost behavior remain to be verified.
+The author reported 2612.06 loaded and running on 10 December; the 11 December field discussion reports stable heating, overnight and DHW integral hold and a preserved living-room setpoint. It also identified delayed integration during electrical DHW finishing and weak response to a morning setpoint increase. These observations motivate the two changes; 2612.07 was loaded and running according to the author; see the 2612.08 section for subsequent observations. Physical HR92 closure and defrost behavior remain to be verified.
 
 ### Compressor-based integral hold (2612.06)
 
@@ -209,7 +215,7 @@ This is **an initialisation-order guard**, not a three-minute ban on lowering th
 
 1. Save a copy of your existing rules and check the settings and integration above.
 2. Load the contents of `HeishaMon_Rules_BlB4.lua` into the HeishaMon rules editor, without Markdown fences.
-3. Check the boot log for `BLB Heishamon_rules_2612.07.lua`. If some inputs are not ready, look for `timer=1: waiting for HP / OT values` and confirm the periodic timers start once initialization succeeds. Check the Rules engine supports more than 127 variable slots and `gpio(33)`.
+3. Check the boot log for `BLB Heishamon_rules_2612.08.lua`. If some inputs are not ready, look for `timer=1: waiting for HP / OT values` and confirm the periodic timers start once initialization succeeds. Check the Rules engine supports more than 127 variable slots and `gpio(33)`.
 4. Verify that `#OutsideTemp` and `#HPStateP` are numeric, `?roomTempSet` and `?roomTemp` contain the intended values, and unwanted repeated `@SetHeatpump` commands do not occur.
 5. Monitor real operation, including heat-pump starts, compressor frequency, target temperature and defrosts. A successful load does not by itself validate physical control behavior.
 
