@@ -144,6 +144,16 @@ In this installation the Evohome/ramses room-temperature value occasionally show
 
 Home Assistant therefore filters the raw living-room temperature before sending it to the OTGW with `RT=`. The current setup uses a Home Assistant `filter` sensor with a `lowpass` filter, `time_constant: 15` and `precision: 2`, and the OTGW automation rounds the filtered result to 0.1 °C before sending it. This filtering is installation-specific and is not part of the HeishaMon rules themselves.
 
+## Rules parser performance — real-device benchmark (2026-12-13)
+
+On the HeishaMon Large ESP32-S3, we compared the earlier Rules engine in **Alpha-970c06d** (Firmware A) with **Alpha-2c788e2** (Firmware B: newer [CurlyMoo/rules](https://github.com/CurlyMoo/rules) plus the compact 255-variable extension from [PR #19](https://github.com/CurlyMoo/rules/pull/19)). The same locally loaded **2612.08** Rules configuration was used on all three observed boots: **17 blocks, 152/255 variable slots, B → A → B**.
+
+The sums of the engine's logged per-block preparation plus bytecode generation times were **5,605.986 ms for A** and **419.824 / 419.526 ms for B**: about **13.36× faster (92.5% less time)**. All 17 blocks compiled without Rules compilation errors. This measures **load-time Rules processing only**, not execution speed or long-term heat-pump behaviour.
+
+Detailed method, per-block results, firmware SHAs, limitations and follow-up checks: [HeishaMon parser A/B benchmark](https://github.com/blb4github/HeishaMon/blob/test/firmware-b-curlymoo-rules/docs/RULES-PARSER-BENCHMARK-20261213.md) and [test-only firmware PR #10](https://github.com/blb4github/HeishaMon/pull/10).
+
+**Status:** firmware B remains a test build. The current published Rules branch/version listed at the top of this README is independent of the locally loaded 2612.08 benchmark configuration; do not infer that 2612.08 is the published main-branch release.
+
 ## Firmware requirements (GPIO33 and Rules variables)
 
 **Important:** this ruleset uses `gpio(33)` in timer 8 **and requires more than 127 Rules variable slots as of 2611.08**. Conditional jumps must also fit the Rules bytecode's 255-instruction offset; use firmware that detects and rejects oversized conditional jumps rather than silently accepting a corrupted control path. Verify both features in the firmware actually installed; the version label alone is insufficient. The 2611.08 load log showed 131/255 slots on a suitable build. Confirm GPIO support before using HEMS Dim mode.
