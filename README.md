@@ -154,6 +154,18 @@ Detailed method, per-block results, firmware SHAs, limitations and follow-up che
 
 **Status:** firmware B remains a test build. The current published Rules branch/version listed at the top of this README is independent of the locally loaded 2612.08 benchmark configuration; do not infer that 2612.08 is the published main-branch release.
 
+### Firmware C and migration toward an official release (2026-12-13)
+
+The initial A/B comparison (17 blocks, Rules 2612.08, 152 variables) demonstrated a **13.36× reduction** in summed Rules preparation + bytecode generation time with the newer CurlyMoo engine. A subsequent **Firmware C**, using CurlyMoo's **own** compact 255-variable implementation (`Alpha-C-61f915e`), successfully booted and compiled all 17 blocks of local **2612.08b** with **157/255** slots. Its on-device time was **424.554 ms**, versus **417.938 ms** for Firmware B on the *same* 2612.08b configuration (a 1.6% single-boot difference). Runtime equivalence under all heating/DHW conditions remains to be verified.
+
+[Complete Firmware C results, checksums and roadmap](https://github.com/blb4github/HeishaMon/blob/test/firmware-c-curlymoo-native-255/docs/FIRMWARE-C-UPSTREAM-STATUS-20261213.md) · [Firmware C PR #11](https://github.com/blb4github/HeishaMon/pull/11).
+
+The [original compact 255-slot PR #19](https://github.com/CurlyMoo/rules/pull/19) was **closed without merge**, because CurlyMoo implemented the idea directly in the upstream Rules repository, preserving 4-byte bytecode instructions. The jump-overflow protection was also incorporated upstream; our [PR #20](https://github.com/CurlyMoo/rules/pull/20) is superseded. These upstream Rules changes are **not automatically part of the official HeishaMon firmware**.
+
+Importantly, [official HeishaMon PR #1027](https://github.com/heishamon/HeishaMon/pull/1027) **already merged the configurable extra GPIO functionality**, including GPIO33–37 on ESP32-S3. OpenTherm is also present. The custom `%time` extension is not used by the running Rules. Therefore the realistic route back to official HeishaMon firmware is: **integrate CurlyMoo's latest Rules engine officially → release firmware → verify our full configuration and hardware functions**. The official integration/release and the on-device regression check remain open; the experimental C build is not a production release.
+
+**Separate future improvement:** [issue #22](https://github.com/blb4github/HeishaMon-Rules-with-Opentherm-Thermostat/issues/22) proposes MQTT-triggered **parameterized Rules events** (for example `<base>/rules/call/SetSchedule`). This is **not implemented** and is **not a dependency** for returning to official firmware.
+
 ## Firmware requirements (GPIO33 and Rules variables)
 
 **Important:** this ruleset uses `gpio(33)` in timer 8 **and requires more than 127 Rules variable slots as of 2611.08**. Conditional jumps must also fit the Rules bytecode's 255-instruction offset; use firmware that detects and rejects oversized conditional jumps rather than silently accepting a corrupted control path. Verify both features in the firmware actually installed; the version label alone is insufficient. The 2611.08 load log showed 131/255 slots on a suitable build. Confirm GPIO support before using HEMS Dim mode.
