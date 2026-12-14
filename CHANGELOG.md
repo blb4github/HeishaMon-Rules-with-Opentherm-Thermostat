@@ -1,5 +1,10 @@
 # Changelog
 
+## 2612.09 — 2026-12-14 (candidate)
+
+- DHW Next uses the installation-specific DHW target 49 °C as a one-shot request (normal target 50 °C, delta −8 °C). Set 50 °C to cancel before acceptance. Timer 8 evaluates every 30 s; the extra request waits for both #cpState and reported compressor frequency to be zero, no defrost/sterilization, DHW enabled and matching requested/actual operating state. Regular timer-5 triggers retain priority and use 50 °C for their thresholds when the marker is present. A regular or already-active DHW run can consume the marker. Restore 50 °C, save/restore operating mode and HP state, wait for readback, and issue ForceDHW once if needed. If the tank is already at target, clear the marker without a run. One new global (#hwNextForce), one local ($hwTarget), three shared subrules, no new GPIO/timer. Confirmation timeout is approximately ten minutes per phase (paused during defrost or DHW disable); retry inhibition remains until the marker clears if restoration fails. Existing 2612.08b TaShift diagnostics are retained. The 49 °C target is reserved for this installation, not a general-purpose DHW setting. Device parser/jump-limit acceptance, command readback, forced start, cancellation, timeout, normal DHW/sterilization and restoration require field validation.
+- Annotated and loadable source checked against the supplied 2612.09 candidate after whitespace normalization; physical validation pending.
+
 ## 2612.08 — 2026-12-12 (candidate)
 
 - Timer 9: add `#rtSetpoint >= 17` to integral eligibility. Installation convention: night setback 16 C, normal room heating at least 18 C. Hold I during active night heating as well as existing ineligible operating states. P and D continue; negative integration at normal setpoints remains allowed subject to existing anti-windup.
