@@ -1,5 +1,5 @@
 -- This is the maintained source file; generate a loadable version with the minify tool. https://github.com/klaashoekstra94/heishamon_rules_minify
--- Version: 2612.08 (night setback integral hold)
+-- Version: 2612.09 (DHW Next; TaShift debug retained)
 -- Requires the HeishaMon Rules build supporting more than 127 variables and GPIO33/34/35/36 configured for the intended use.
 
 --[[
@@ -24,7 +24,7 @@ Result:		Selected # state variables; starts timer=1.
 Called by:	System boot; timer=1 is first scheduled after 10 seconds.
 rule 01]]
 on System#Boot then
-	print('BLB Heishamon_rules_2612.08.lua');
+	print('BLB Heishamon_rules_2612.09.lua');
 	-- Initialize state without reading unavailable boot-time inputs.
 	#chStateMin = -1;					-- Signed minutes: on > 0, off < 0
 	#chEnableChangeTime = -1;
@@ -35,7 +35,8 @@ on System#Boot then
 	#clEnable = -1;						-- Filtered cooling request
 	-- Weekly DHW schedule defaults (1 = Sunday; 7 = Saturday).
 	#hwComfortDay = 4;					-- Optional comfort-day DHW check
-	#hwState = -1;						-- 0 idle, 1 finishing, 2 Rules DHW, 3 detected DHW
+	#hwState = -1;
+	#hwNextForce = 0;		-- DHW Next confirmation/timeout counter; -99 inhibits retry until marker clears.						-- 0 idle, 1 finishing, 2 Rules DHW, 3 detected DHW
 	#hwSterilizationDay = 7;				-- Saturday by default
 	#hpHeatingMode = -1;
 	#hpModePrev = -1;					-- Saved operating mode during DHW
@@ -176,10 +177,14 @@ Result:		Calls TaShift when initialized.
 Called by:	Every @Main_Outlet_Temp update.
 rule 05]]
 on @Main_Outlet_Temp then
-	-- The event may arrive before startup initialization has completed.
-	if isset(#Time) then
-		TaShift();
-	end
+    print('DEBUG TOP6: #Time = ', #Time);
+    print('DEBUG TOP6: isset(#Time) = ', isset(#Time));
+    if isset(#Time) then
+        print('DEBUG TOP6: calling TaShift');
+        TaShift();
+    else
+        print('DEBUG TOP6: TaShift skipped');
+    end
 end
 
 
@@ -212,6 +217,7 @@ Result:		#taShift and preliminary #taZ1ReqTemp; invokes TaShift2($wcAdjusted) in
 Called by:	@Main_Outlet_Temp and timer=3.
 rule 07]]
 on TaShift then
+	print('DEBUG: TaShift entered');
 	-- After defrost, require a new PID handover rather than reusing the old phase.
 	if @Defrosting_State == 1 then
 		#pcStepTime = -1;									-- Restart PID handover after defrost
@@ -360,45 +366,26 @@ on timer=5 then
 			$hwStartHour = 0;								-- Cold-weather midnight schedule
 		end
 		-- Extra DHW opportunities when tank temperature is substantially low.
-		$hwDeepLow = @DHW_Temp <= (@DHW_Target_Temp + @DHW_Heat_Delta - 10);
-		$hwLowOrDrop = @DHW_Temp <= (@DHW_Target_Temp + @DHW_Heat_Delta - 5) || @DHW_Temp < (#hwTempLast - 5);
-		-- Scheduled request considers the sterilization day and comfort day.
-		$hwScheduleEligible = (%day == #hwSterilizationDay && @DHW_Temp < 50) ||
-				(((%day == #hwComfortDay && gpio(34) != 1) || gpio(35) == 1) && @DHW_Temp < (@DHW_Target_Temp - 3)) || (@DHW_Temp < (@DHW_Target_Temp + @DHW_Heat_Delta));
-		-- Start a new Rules-controlled DHW run only if the valve is in heating position.
-		if #hwState < 1 && @ThreeWay_Valve_State == 0 && ( ($hwDeepLow) || (%hour >= 9 && ($hwLowOrDrop)) ||
-			(%hour == $hwStartHour && ($hwScheduleEligible)) ) then
-			-- Any Rules-initiated DHW request consumes the extra comfort request.
-			gpio(35, 0);
-			#hwState = 2;									-- Rules-initiated DHW run
-			-- Save operating state and heat-pump state for restoration after DHW.
-			#hpModePrev = @Operating_Mode_State;
-			#hpStatePrev = @Heatpump_State;
-			if #hpModePrev == 0 then
-				#hpModeReq = 4;
-			elseif #hpModePrev == 1 then
-				#hpModeReq = 5;
-			else
-				#hpModeReq = 3;
-			end
-			#hpStateReq = 1;
+		-- 49 is a command marker, not a lower threshold for normal DHW scheduling.
+		$hwTarget = @DHW_Target_Temp;
+		if $hwTarget == 49 then
+			$hwTarget = 50;
+		end
+		$hwDeepLow = @DHW_Temp <= ($hwTarget + @DHW_Heat_Delta - 10);
+		$hwLowOrDrop = @DHW_Temp <= ($hwTarget + @DHW_Heat_Delta - 5) || @DHW_Temp < (#hwTempLast - 5);
+		$hwScheduleEligible = (%day == #hwSterilizationDay && @DHW_Temp < 50) || (((%day == #hwComfortDay && gpio(34) != 1) || gpio(35) == 1) && @DHW_Temp < ($hwTarget - 3)) || (@DHW_Temp < ($hwTarget + @DHW_Heat_Delta));
+		-- Regular scheduled/low-temperature requests retain priority over DHW Next.
+		if #hwState < 1 && @ThreeWay_Valve_State == 0 && (($hwDeepLow) || (%hour >= 9 && ($hwLowOrDrop)) || (%hour == $hwStartHour && ($hwScheduleEligible))) then
+			DHWStart();
 		elseif #hwState > 0 && #hwState < 3 then
-			-- Mark an early sterilization request by adding 10 to the configured day.
+			-- Preserve weekly sterilization logic; defer completion while Next is pending.
 			if %day > (#hwSterilizationDay - 2) && @ThreeWay_Valve_State == 1 && #cpState > 0 && @Sterilization_State != 1 then
 				@SetForceSterilization = 1;
 				#hwSterilizationDay = #hwSterilizationDay + 10;
-			elseif @ThreeWay_Valve_State == 0 && @DHW_Temp >= @DHW_Target_Temp && @Defrosting_State == 0 && @Sterilization_State == 1 then
-				#hwState = 1;								-- DHW finished; sterilization still active
-			elseif @ThreeWay_Valve_State == 0 && @DHW_Temp >= @DHW_Target_Temp && @Defrosting_State == 0 && @Sterilization_State == 0 then
-				#hpModeReq = max(0,#hpModePrev);
-				#hpModePrev = @Operating_Mode_State;
-				#hpStateReq = #hpStatePrev;
-				#hpStatePrev = 1;
-				#hwState = 0;								-- DHW cycle fully finished
-				-- Start heating after DHW with a fresh PID handover and overshoot state.
-				#pcStepTime = -1;
-				#taDeltaSec = 0;
-				#taDelta = 0;
+			elseif #hwNextForce == 0 && @DHW_Target_Temp != 49 && @ThreeWay_Valve_State == 0 && @DHW_Temp >= @DHW_Target_Temp && @Defrosting_State == 0 && @Sterilization_State == 1 then
+				#hwState = 1;
+			elseif #hwNextForce == 0 && @DHW_Target_Temp != 49 && @ThreeWay_Valve_State == 0 && @DHW_Temp >= @DHW_Target_Temp && @Defrosting_State == 0 && @Sterilization_State == 0 then
+				DHWRestore();
 			end
 		end
 		if %day == (#hwSterilizationDay -10) && %hour > 15 then
@@ -611,6 +598,8 @@ on timer=8 then
 	if @Heatpump_State != #hpStateReq && #hwState != 3 then
 		@SetHeatpump = #hpStateReq;
 	end
+	-- Evaluate a queued DHW Next request every 30 seconds, after normal command writes.
+	DHWNext();
 	-- Mode 0 or 4 means space-heating logic may be used.
 	if @Operating_Mode_State == 0 || @Operating_Mode_State == 4 then
 		#hpHeatingMode = 1;
@@ -787,5 +776,90 @@ on TaShift2($wcAdjusted) then
 	end
 	if #taZ1ReqTemp != @Z1_Heat_Request_Temp then
 		@SetZ1HeatRequestTemperature = #taZ1ReqTemp;
+	end
+end
+
+-- Shared DHW initiation: consume Comfort Extra and save prior operating state.
+-- If the 49 C marker is present, restore 50 C and arm the confirmation sequence.
+on DHWStart then
+	#hwNextForce = 0;
+	if @DHW_Target_Temp == 49 then
+		#hwNextForce = 1;
+		@SetDHWTemp = 50;
+		print('DHW Next: request accepted');
+	end
+	gpio(35, 0);
+	#hwState = 2;
+	#hpModePrev = @Operating_Mode_State;
+	#hpStatePrev = @Heatpump_State;
+	if #hpModePrev == 0 then
+		#hpModeReq = 4;
+	elseif #hpModePrev == 1 then
+		#hpModeReq = 5;
+	else
+		#hpModeReq = 3;
+	end
+	#hpStateReq = 1;
+end
+
+-- Shared restoration: return to the saved mode/state and reset PID handover.
+on DHWRestore then
+	#hpModeReq = max(0,#hpModePrev);
+	#hpModePrev = @Operating_Mode_State;
+	#hpStateReq = #hpStatePrev;
+	#hpStatePrev = 1;
+	#hwState = 0;
+	#pcStepTime = -1;
+	#taDeltaSec = 0;
+	#taDelta = 0;
+	#hwNextForce = 0;
+end
+
+-- DHW Next: use 49 C as a one-shot marker for this installation (normal target 50 C).
+-- Positive counter waits for readback, negative counter waits after ForceDHW.
+-- A ten-minute-class timeout restores prior operation; -99 blocks repeat requests
+-- if the marker remains after timeout. Defrost or DHW disabled pauses this logic.
+on DHWNext then
+	if @Defrosting_State == 0 && ?dhwEnable then
+		if #hwState == 2 && #hwNextForce != 0 then
+			if @DHW_Target_Temp == 49 then
+				@SetDHWTemp = 50;
+			elseif @DHW_Target_Temp == 50 && @Heatpump_State == 1 && @Operating_Mode_State == #hpModeReq then
+				if @ThreeWay_Valve_State == 1 || @DHW_Temp >= 50 then
+					#hwNextForce = 0;
+				elseif @Sterilization_State == 0 && #hwNextForce > 0 then
+					@SetForceDHW = 1;
+					#hwNextForce = -1;
+					print('DHW Next: ForceDHW sent');
+				end
+			end
+			if #hwNextForce > 0 then
+				#hwNextForce = #hwNextForce + 1;
+			elseif #hwNextForce < 0 then
+				#hwNextForce = #hwNextForce - 1;
+			end
+			if #hwNextForce > 20 || #hwNextForce < -20 then
+				print('DHW Next: timeout, restoring previous operation');
+				DHWRestore();
+				if @DHW_Target_Temp == 49 then
+					#hwNextForce = -99;
+				end
+			end
+		elseif #hwNextForce == -99 then
+			if @DHW_Target_Temp != 49 then
+				#hwNextForce = 0;
+			end
+		elseif @DHW_Target_Temp == 49 then
+			if #hwState > 0 || @ThreeWay_Valve_State == 1 then
+				@SetDHWTemp = 50;
+			elseif isset(@DHW_Temp) && #cpState == 0 && @Compressor_Freq == 0 && @Sterilization_State == 0 && #hpStateReq == @Heatpump_State && #hpModeReq == @Operating_Mode_State then
+				if @DHW_Temp >= 50 then
+					@SetDHWTemp = 50;
+					print('DHW Next: tank already at target');
+				else
+					DHWStart();
+				end
+			end
+		end
 	end
 end
