@@ -23,6 +23,10 @@ The `.lua` extension is a filename convention: these files use the **HeishaMon r
 - OTGW firmware 6.7 or newer is required for the `RT=` command used to provide Room Temperature (OpenTherm Data-ID 24).
 - Heat-pump settings: `Heating_Mode: 1` (direct), `Cooling_Mode: 1` (direct), `Buffer_Installed: 0`, `DHW_Installed: 1`, `Pump_Flowrate_Mode: 0`, `Optional_PCB: 0`, `Z1_Sensor_Settings: 0`.
 
+## Control design objective
+
+Minimise electricity consumption while maintaining comfort and a controlled number of compressor starts. Continuous operation is useful only while the building can use the supplied heat; controlled cycling is appropriate below the minimum thermal output. See [design rationale and field observation](docs/CONTROLLED-CYCLING-DESIGN.md).
+
 ## What the rules do
 
 1. Adjust maximum pump duty for heating, cooling, DHW and idle operation.
