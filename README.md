@@ -2,7 +2,7 @@
 
 These are the rules I use to control a Panasonic heat pump with an OpenTherm thermostat. They are tailored to my installation; use them as inspiration and adapt the settings and integration to your own system.
 
-## Current version: 2612.03 (2026-12-07; candidate)
+## Current version: 2612.08 (2026-12-12; candidate)
 
 See [CHANGELOG.md](CHANGELOG.md) for the changes in each published version.
 
@@ -37,6 +37,38 @@ Minimise electricity consumption while maintaining comfort and a controlled numb
 6. Calculate weather compensation and use TaShift with room-temperature PID correction to adjust the heating target and support longer compressor runs.
 7. Control cooling using Home Assistant/OpenTherm enable and water-temperature requests.
 8. Handle the weekly clock rollover in compressor and thermostat elapsed-time calculations.
+
+### Night setback integral hold (2612.08)
+
+Timer 9 adds `#rtSetpoint >= 17` to the existing integral eligibility gate. Installation convention confirmed by the author: night setback is 16 C and normal living-room heating uses 18 C or higher. The 17 C boundary is installation-specific and must be reconsidered if that convention changes. This prevents negative integral accumulation when heating other rooms or starting early while the night setpoint remains active. P and D continue normally; negative integration during normal heating remains permitted subject to existing anti-windup. No time window, new variables or timers. Kp = 1.6, Ki = 0.05, Kd = 3 h, EMA, limits, DHW finishing eligibility, TaShift and all other control logic remain unchanged.
+
+The 12 December field discussion identified negative I accumulation during early HEAT operation at the 16 C night setpoint and prolonged room-temperature deficit afterwards. The author confirmed 2612.07 was loaded and running. 2612.08 compilation and field validation are pending; verify I hold during active night heating and resumption at normal setpoint, including signed integration and stable compressor operation. Reload still initializes I to zero.
+
+### PID gain and DHW finishing refinement (2612.07)
+
+Timer 9 raises Kp from 1.2 to 1.6 (+33%) to improve response to room error and setpoint steps. Integral eligibility changes from `#hwState < 1` to `#hwState < 2`: electrical DHW finishing/sterilization no longer blocks integration when the compressor is actually providing space heating. All other eligibility checks, Ki, Kd, EMA, limits, anti-windup, timers and TaShift remain unchanged. No new variables or timers. Loading the Rules resets the integral to zero, as before; account for this when comparing field behavior.
+
+The author reported 2612.06 loaded and running on 10 December; the 11 December field discussion reports stable heating, overnight and DHW integral hold and a preserved living-room setpoint. It also identified delayed integration during electrical DHW finishing and weak response to a morning setpoint increase. These observations motivate the two changes; 2612.07 was loaded and running according to the author; see the 2612.08 section for subsequent observations. Physical HR92 closure and defrost behavior remain to be verified.
+
+### Compressor-based integral hold (2612.06)
+
+Timer 9 computes P from valid room temperature and setpoint, and D from valid measured room temperature regardless of heat-pump operating state. D history resets only for invalid room-temperature samples. I integrates only when the compressor is running for space heating (`#cpState > 0`, heating mode, DHW idle, valve in Room, no defrost). Otherwise the last integral contribution is retained. No time window, CH demand or room-error threshold is used. Gains, EMA, clamps, anti-windup, timing and TaShift are unchanged. Integration samples the operating state every five minutes; it is not runtime-weighted.
+
+The installed HA automation now uses local Ramses zone overrides rather than Evohome system OFF. See [DHW HR92 automation](docs/DHW-HR92-AUTOMATION.md). The living-room setpoint must remain meaningful during DHW; the old 12 C system-OFF workaround is removed. Individual zone override and reset were tested; full DHW cycle and multi-zone operation remain to be validated. The author confirmed 2612.06 loaded and running; see the 2612.07 section for subsequent field observations.
+
+### PID Controller naming (2612.05)
+
+The current controller uses the two-letter functional prefix `pc` (PID Controller), replacing `pi` in all five global and fourteen local identifiers, including `#pcCorrection`, `#pcIntegral`, `#pcStepTime`, `$pcKp`, `$pcKi` and `$pcKd`. Only names and current source comments change; the historical PI sections below retain their original terminology and identifiers. See [naming convention](docs/RULES-NAMING-CONVENTION.md). External diagnostics that refer to old `pi` variable names must use the new names.
+
+### Integral eligibility (2612.05)
+
+Timer 9 no longer requires `#rtDelta <= #rtUpperThreshold` to integrate. This condition originated in 2611.01 as a proxy for living-room heat availability (not a valve measurement), and was changed from 0.2 to 0.21 °C in 2611.19. It also prevented a positive I term from decreasing when the room was more than 0.21 °C above target, particularly relevant with GPIO36 allowing sustained heating up to the widened 0.51 °C stop threshold. Remove the condition entirely (option A): signed integral adjustment is allowed above the threshold, including negative I if justified. The existing aggregate demand, heating mode, DHW, valve and defrost conditions, outer PID validity gate, conditional output anti-windup, I and total output clamps, gains, rounding and timing are unchanged. Retain I overnight and across interruptions to preserve correction of structural weather-curve mismatch; no daily reset or decay. The original concern remains: other zones may demand heat with the living-room valve closed, so monitor negative integral accumulation and comfort under that condition. This is a candidate refinement, not evidence that every observed target variation is caused by I. See #26.
+
+### Schedule Anticipation (GPIO36, 2612.04)
+
+Configure GPIO36 as an unused output with Rules access and MQTT command/state support. GPIO36 is initialized OFF at Rules boot. Exactly 1 enables an additional 0.3 °C comfort margin; all other values use the normal thresholds. In timer 4, the four temperature-dependent start thresholds (0.21, 1, 0 and 2 °C) become −0.09, 0.70, −0.30 and 1.70 °C respectively. The 07:00 exception and all other demand, timing, outdoor-temperature and restart eligibility checks remain unchanged. In timer 8, the sustained room-overshoot timer uses 0.51 °C instead of 0.21 °C; the existing 10-minute stop delay is unchanged. The absolute 1.5 °C stop condition, PID, HEMS Dim hysteresis, compressor-off TaShift, DHW, defrost and cooling are unchanged. Timer 8 evaluates the stop threshold every 30 seconds; timer 4 evaluates starts every 60 seconds. No additional globals, timers, watchdog or timeout. If HA leaves GPIO36 ON, only these bounded margins remain active; normal autonomous protections still apply.
+
+HA schedule logic is separate (blb4github/PET10-infrastructuur#15): within 60 minutes of the next scheduled switchpoint, request ON if the next setpoint rises and current room temperature exceeds the actual setpoint, or if it falls and room temperature is below the actual setpoint; otherwise OFF. No room-setpoint manipulation. Reapply desired state on HA restart; use non-retained commands. Verify pin mapping, boot/reconnect behavior and firmware parser acceptance on the target device. This PR implements the Rules only.
 
 ### Room PID correction (2612.03)
 
@@ -209,7 +241,7 @@ This is **an initialisation-order guard**, not a three-minute ban on lowering th
 
 1. Save a copy of your existing rules and check the settings and integration above.
 2. Load the contents of `HeishaMon_Rules_BlB4.lua` into the HeishaMon rules editor, without Markdown fences.
-3. Check the boot log for `BLB Heishamon_rules_2612.02.lua`. If some inputs are not ready, look for `timer=1: waiting for HP / OT values` and confirm the periodic timers start once initialization succeeds. Check the Rules engine supports more than 127 variable slots and `gpio(33)`.
+3. Check the boot log for `BLB Heishamon_rules_2612.08.lua`. If some inputs are not ready, look for `timer=1: waiting for HP / OT values` and confirm the periodic timers start once initialization succeeds. Check the Rules engine supports more than 127 variable slots and `gpio(33)`.
 4. Verify that `#OutsideTemp` and `#HPStateP` are numeric, `?roomTempSet` and `?roomTemp` contain the intended values, and unwanted repeated `@SetHeatpump` commands do not occur.
 5. Monitor real operation, including heat-pump starts, compressor frequency, target temperature and defrosts. A successful load does not by itself validate physical control behavior.
 

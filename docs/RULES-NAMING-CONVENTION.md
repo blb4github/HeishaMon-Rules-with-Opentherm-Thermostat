@@ -10,7 +10,7 @@ The goal is **consistent, compact, meaningful naming** without changes to heat-p
 
 | ID | Criterion | Decision rule |
 | --- | --- | --- |
-| NC-01 | **Prefix plus PascalCase** | Gebruik twee kleine letters voor het functionele domein, direct gevolgd door de naamstam in PascalCase: `$piKp`, `#rtTemp`, `#hwTempLast`. Geen underscores. De lowercase prefix is de enige standaarduitzondering op een initiële PascalCase-hoofdletter. |
+| NC-01 | **Prefix plus PascalCase** | Gebruik twee kleine letters voor het functionele domein, direct gevolgd door de naamstam in PascalCase: `$pcKp`, `#rtTemp`, `#hwTempLast`. Geen underscores. De lowercase prefix is de enige standaarduitzondering op een initiële PascalCase-hoofdletter. |
 | NC-02 | **Meaning over implementation** | Name what a value represents, rather than restating the expression used to calculate it. Avoid names whose meaning differs from the stored state. |
 | NC-03 | **Shortest name that stays clear** | Prefer concise, specific names. Longer is not automatically better: judge readability in the *full expression*, especially when referenced frequently. |
 | NC-04 | **Consistent abbreviations** | Allow commonly understood domain acronyms and a documented, small glossary. Avoid arbitrary contractions whose meaning requires historical knowledge. |
@@ -20,10 +20,10 @@ The goal is **consistent, compact, meaningful naming** without changes to heat-p
 | NC-08 | **State versus value** | Distinguish boolean conditions/states (`Enabled`, `Active`), requested states (`Req`), **previous restorable states** (`Prev`), **last sampled values** (`Last`), and numeric targets/corrections (`Target`, `Correction`) when the differences matter. |
 | NC-09 | **Retain useful established names** | Preserve clear, familiar identifiers when renaming offers little benefit. **`#Time`** is retained as a valid central time reference, derived from clock day/hour/minute with minute resolution and used to calculate modulo-10080 elapsed intervals. It is neither an independent ticking counter nor a HeishaMon timer. Document it instead of renaming it for cosmetic uniformity. |
 | NC-10 | **Behavior-preserving refactor** | Names may change only in a separately approved refactoring. No changes to calculations, conditions, Rule order, timers, safety guards, interfaces or on-device behavior are permitted as part of a naming-only change. |
-| NC-11 | **Group-wise review** | Assign each variable one primary **functional family** before proposing names: time and timers, compressor, CH/OpenTherm, PI control, weather curve/TaShift, heat-pump/mode state, DHW, cooling, pumps/quiet mode, etc. Agree name structure and terminology **within and across groups** before any per-variable choice. A variable may of course be used in several Rules. |
+| NC-11 | **Group-wise review** | Assign each variable one primary **functional family** before proposing names: time and timers, compressor, CH/OpenTherm, PID control, weather curve/TaShift, heat-pump/mode state, DHW, cooling, pumps/quiet mode, etc. Agree name structure and terminology **within and across groups** before any per-variable choice. A variable may of course be used in several Rules. |
 | NC-12 | **Functioneel eigenaarschap** | Alle eigen globale `#`- en lokale `$`-variabelen krijgen precies één functionele eigenaar en bijbehorende tweekarakters-prefix, ongeacht het invoerprotocol. Vermijd duplicatie van domeintermen in de stam (`#rtTemp`, niet `#rtRoomTemp`); uitzonderingen, zoals `#Time`, expliciet vastleggen. |
 
-### Tweeletter-prefixwoordenlijst — PR #14
+### Tweeletter-prefixwoordenlijst — PR #14, bijgewerkt voor 2612.05
 
 **Naamvorm:** `#` of `$` + exact twee kleine ASCII-letters + PascalCase-stam, zonder underscores. De reguliere variabelenlexer gebruikt in HeishaMon `isalnum()` na het sigil. Protocol- en systeemvelden (`@`, `?`, `%`) worden niet hernoemd.
 
@@ -31,7 +31,7 @@ The goal is **consistent, compact, meaningful naming** without changes to heat-p
 | --- | --- | --- |
 | `ot` | Ruwe OpenTherm-signaalverwerking | Wachtstatus voor ruwe OT-CH-uitval |
 | `rt` | Kamertemperatuur | Temperatuur, setpoint en delta |
-| `pi` | PI-regeling | Kp, Ki, fout, integrator, anti-windup, stapmoment |
+| `pc` | PID Controller | Kp, Ki, Kd, fout, integrator, temperatuurtrend, anti-windup, stapmoment |
 | `ch` | Centrale verwarmingsvraag | Gefilterde CH-vraag en statusduur |
 | `hw` | Tapwater | DHW-toestand, temperatuurhistorie en schema |
 | `hp` | Warmtepomp | Status, modus en algemene buitentemperatuur |
@@ -42,7 +42,9 @@ The goal is **consistent, compact, meaningful naming** without changes to heat-p
 | `wc` | Weersafhankelijke regeling | Stooklijnpunten, basis en correctie |
 | `ta` | Aanvoertemperatuur/TaShift | Ta-delta, shift, defrost-gate, Z1-verzoek |
 
-**Bewuste uitzondering:** `#Time` blijft de gedeelde centrale tijdreferentie zonder prefix. Een domeinprefix wordt gekozen op basis van de *functie van de opgeslagen toestand*: `ot` is alleen ruwe OT-ingangsverwerking, terwijl afgeleide CH-vraag `ch` is, kamertemperatuur `rt` en PI-parameters `pi`.
+**Bewuste uitzondering:** `#Time` blijft de gedeelde centrale tijdreferentie zonder prefix. Een domeinprefix wordt gekozen op basis van de *functie van de opgeslagen toestand*: `ot` is alleen ruwe OT-ingangsverwerking, terwijl afgeleide CH-vraag `ch` is, kamertemperatuur `rt` en PID-parameters `pc`.
+
+**2612.05:** na de herintroductie van D in 2612.03 is `pi` vervangen door `pc` in alle 19 controller-variabelen. De auteur koos expliciet voor behoud van de tweeletterconventie. `cl` blijft voor koeling gereserveerd. De historische inventaris en de voorbeelden van de eerdere PI-refactor blijven ongewijzigd.
 
 **Semantiek over groepen heen:** `Last` voor een vorige meetwaarde die met de huidige wordt vergeleken; `Prev` voor een toestand die tijdelijk wordt bewaard voor herstel; `Req` voor een verzoek. De getekende statusduur is +actief/−inactief, in minuten. `Duration` is geen verplichte naamcomponent.
 ### Interpretation of the refined conventions

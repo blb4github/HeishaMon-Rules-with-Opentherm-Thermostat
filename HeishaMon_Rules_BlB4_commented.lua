@@ -1,6 +1,6 @@
 -- This is the maintained source file; generate a loadable version with the minify tool. https://github.com/klaashoekstra94/heishamon_rules_minify
--- Version: 2612.03 (filtered room PID and downward target margin)
--- Requires the HeishaMon Rules build supporting more than 127 variables and GPIO33/34/35 configured for the intended use.
+-- Version: 2612.08 (night setback integral hold)
+-- Requires the HeishaMon Rules build supporting more than 127 variables and GPIO33/34/35/36 configured for the intended use.
 
 --[[
 Overview:	Control a Panasonic WH-MDC07J3E5 for heating, cooling and DHW using HeishaMon, an Evohome OpenTherm thermostat via OTGW and selected Home
@@ -17,14 +17,14 @@ Installation:	Use the commented file for maintenance. Apply the minify tool when
 --[[
 System#Boot
 Purpose:	Initialize persistent controller state and start the input-readiness check.
-Explanation:	Global state variables use -1 where a not-yet-initialized value is useful. The PI integrator and its output start at zero. No heat-pump or
+Explanation:	Global state variables use -1 where a not-yet-initialized value is useful. The PID integrator and its output start at zero. No heat-pump or
 		OpenTherm inputs are read here, because they may not be available immediately after boot. Only timer=1 is started; it will schedule the
 		remaining periodic Rules.
 Result:		Selected # state variables; starts timer=1.
 Called by:	System boot; timer=1 is first scheduled after 10 seconds.
 rule 01]]
 on System#Boot then
-	print('BLB Heishamon_rules_2612.03.lua');
+	print('BLB Heishamon_rules_2612.08.lua');
 	-- Initialize state without reading unavailable boot-time inputs.
 	#chStateMin = -1;					-- Signed minutes: on > 0, off < 0
 	#chEnableChangeTime = -1;
@@ -44,15 +44,16 @@ on System#Boot then
 	#rtHighStartTime = -1;					-- room-temperature overshoot timer
 	#rtUpperThreshold = 0.21;  				-- Allowed room temperature overshoot (°C)
 	-- Start the PID with no accumulated correction or valid trend sample.
-	#piIntegral = 0;
-	#piRtPrev = -1;
-	#piRtTrend = 0;
-	#piCorrection = 0;
-	#piStepTime = -1;					-- -1 = PI handover not active
+	#pcIntegral = 0;
+	#pcRtPrev = -1;
+	#pcRtTrend = 0;
+	#pcCorrection = 0;
+	#pcStepTime = -1;					-- -1 = PID handover not active
 	-- Default to autonomous weekly comfort; clear temporary overrides.
 	gpio(34, 0);						-- gpio 34 functions as ComfortSkip, it will suppress the default Wednesday DHW comfort check/run
 	gpio(35, 0);						-- gpio 35 functions as ComfortExtra, it will enable a DHW comfort check/run on any day 
 
+	gpio(36, 0);								-- Schedule Anticipation: default to normal comfort margins
 	setTimer(1,10);
 end
 
@@ -84,7 +85,7 @@ on timer=1 then
 		-- Recover a run already in progress without applying fresh-start timing.
 		if @Compressor_Freq > 18 then
 			#cpState = 2;					-- Compressor already running at reload
-			#piStepTime = #Time;
+			#pcStepTime = #Time;
 			#cpRunSec = 1999;				-- Sentinel: bypass fresh-start phase
 		else
 			#cpState = 0;
@@ -143,9 +144,9 @@ end
 @Compressor_Freq: Compressor transitions
 Purpose:	Detect compressor start/stop transitions and maintain related timing state.
 Explanation:	A frequency above 10 Hz changes an idle compressor to running state 1. A frequency below 10 Hz changes a running compressor to stopped state 0.
-		At startup, timer=1 may use state 2 for an already-running compressor. Starting a new run resets its counters and the controlled PI-step phase,
-		and schedules timer=11. Stopping resets the overshoot and PI-step timers.
-Result:		#cpState, #cpStateChangeTime, run counters and PI-step state.
+		At startup, timer=1 may use state 2 for an already-running compressor. Starting a new run resets its counters and the controlled PID-step phase,
+		and schedules timer=11. Stopping resets the overshoot and PID-step timers.
+Result:		#cpState, #cpStateChangeTime, run counters and PID-step state.
 Called by:	Every @Compressor_Freq update.
 rule 04]]
 on @Compressor_Freq then
@@ -155,14 +156,14 @@ on @Compressor_Freq then
 		#cpState = 1;					-- Compressor started after Rules boot
 		#cpRunSec = 0;
 		#cpRunMin = 0;
-		#piStepTime = -1;
+		#pcStepTime = -1;
 		setTimer(11,1);
 	elseif @Compressor_Freq < 10 && #cpState > 0 then
 		#cpStateChangeTime = #Time;
 		#cpState = 0;
 		#cpRunMin = 0;
 		#taDeltaSec = 0;				-- Clear outlet overshoot tracking
-		#piStepTime = -1;
+		#pcStepTime = -1;
 	end
 end
 
@@ -211,9 +212,9 @@ Result:		#taShift and preliminary #taZ1ReqTemp; invokes TaShift2($wcAdjusted) in
 Called by:	@Main_Outlet_Temp and timer=3.
 rule 07]]
 on TaShift then
-	-- After defrost, require a new PI handover rather than reusing the old phase.
+	-- After defrost, require a new PID handover rather than reusing the old phase.
 	if @Defrosting_State == 1 then
-		#piStepTime = -1;									-- Restart PI handover after defrost
+		#pcStepTime = -1;									-- Restart PID handover after defrost
 	end
 	-- This gate also permits TaShift during defrost if pump flow is 5–30 l/min.
 	#taDefrostAllowed = @Defrosting_State == 0 || (@Pump_Flow > 5 && @Pump_Flow < 30);
@@ -226,11 +227,11 @@ on TaShift then
 			if #hpOutsideTemp > 7 && #cpRunSec < 130 && #cpRunSec != -1 then
 				#taShift = ceil(@Main_Outlet_Temp) - 3 - $wcAdjusted;
 			-- Hold the previous shift when the compressor is slow and no increase is needed.
-			elseif @Compressor_Freq < 21 && max(#piCorrection,
+			elseif @Compressor_Freq < 21 && max(#pcCorrection,
 				ceil(@Main_Outlet_Temp - 1.9 - $wcAdjusted)) < #taShift then
 				print('no #taShift required');
 			else
-				#taShift = max(#piCorrection,ceil(@Main_Outlet_Temp - 1.9 - $wcAdjusted));
+				#taShift = max(#pcCorrection,ceil(@Main_Outlet_Temp - 1.9 - $wcAdjusted));
 			end
 			-- Monitor sustained outlet temperature above the current heating request.
 			if #taDelta < 2 then
@@ -285,8 +286,13 @@ on timer=4 then
 			$chRestartAllowed = #chEnable && #chStateMin > 60 && #cpRunMin < -60 && $chOverNight != 1;
 
 			-- Start heating when heat is requested and at least one room/outside temperature condition is met.
-			if #chEnable == 1 && (((#rtDelta < #rtUpperThreshold || %hour == 7) && #hpOutsideTemp < 11) ||
-				(#rtDelta < 1 && #hpOutsideTemp < 2) || #rtDelta < 0 || ($chRestartAllowed == 1 && #rtDelta < 2)) &&
+			$rtStartDelta = #rtDelta;
+			if gpio(36) == 1 then
+				$rtStartDelta = #rtDelta + 0.3;
+			end
+			-- Schedule Anticipation lowers only the temperature-dependent start thresholds by 0.3 C.
+			if #chEnable == 1 && ((($rtStartDelta < #rtUpperThreshold || %hour == 7) && #hpOutsideTemp < 11) ||
+				($rtStartDelta < 1 && #hpOutsideTemp < 2) || $rtStartDelta < 0 || ($chRestartAllowed == 1 && $rtStartDelta < 2)) &&
 				#hpStateReq != 1 then
 				#hpStateReq = 1;										-- Request heat pump ON
 
@@ -389,8 +395,8 @@ on timer=5 then
 				#hpStateReq = #hpStatePrev;
 				#hpStatePrev = 1;
 				#hwState = 0;								-- DHW cycle fully finished
-				-- Start heating after DHW with a fresh PI handover and overshoot state.
-				#piStepTime = -1;
+				-- Start heating after DHW with a fresh PID handover and overshoot state.
+				#pcStepTime = -1;
 				#taDeltaSec = 0;
 				#taDelta = 0;
 			end
@@ -525,7 +531,12 @@ on timer=8 then
 	#rtSetpoint = min(max(?roomTempSet, 10), 22);
 	#rtTemp = ?roomTemp;
 	#rtDelta = #rtTemp - #rtSetpoint;
-	if #rtDelta > #rtUpperThreshold then
+	$rtStopThreshold = #rtUpperThreshold;
+	if gpio(36) == 1 then
+		$rtStopThreshold = #rtUpperThreshold + 0.3;
+	end
+	-- Schedule Anticipation widens only the sustained room-overshoot stop threshold.
+	if #rtDelta > $rtStopThreshold then
 		if #rtHighStartTime == -1 then
 			#rtHighStartTime = #Time;
 		end
@@ -611,57 +622,57 @@ end
 
 --[[
 timer=9: PID room correction for TaShift
-Purpose:	Calculate room-temperature PID correction relative to #wcTarget.
-Explanation:	#rtDelta is actual room temperature minus setpoint; positive $piError means the room is too cold. Kp = 1.2; Ki = 0.05 per five minutes.
-		#piIntegral is the I contribution in degrees C, not accumulated room error. Both integral and total PID output are limited to +/-5 C. The entire
-		PID calculation pauses during DHW or while Evohome's temporary 12 C OFF setpoint is active; the previous output and integral are held; trend is reset. Normal
-		room demand resumes only when the valve is back in heating position and the normal setpoint returns. Conditional integration limits windup;
-		during other temporary heating interruptions, the P and D output still follow room error and measured temperature trend while I is held.
-		D uses the measured temperature, not setpoint error: EMA alpha 0.08 at 5 min, Kd = 3 h, clamped to +/-1 C.
-Result:		#piIntegral and #piCorrection (degrees C).
-Called by:	Scheduled from timer=1 after 55 seconds; repeats every 300 seconds.
+Purpose: Calculate room-temperature PID correction relative to #wcTarget.
+Explanation: P follows room error; D follows measured room temperature continuously, independent of heat-pump operation.
+        I integrates only during actual space-heating compressor operation with room setpoint >= 17 C; otherwise retain its previous contribution.
+        The HA DHW automation now temporarily closes HR92 zones individually, leaving the living-room setpoint unchanged.
+        Kp = 1.6; Ki = 0.05 per five minutes; D uses EMA alpha 0.08, Kd = 3 h and a +/-1 C clamp.
+        Integral and total output limits remain +/-5 C; conditional anti-windup is unchanged.
+Result: #pcIntegral and #pcCorrection (degrees C).
+Called by: Scheduled from timer=1 after 55 seconds; repeats every 300 seconds.
 rule 13]]
 on timer=9 then
 	setTimer(9,300);
 	-- Independent controller parameters and correction limits (in C).
-	$piKp = 1.2;												-- Proportional gain
-	$piKi = 0.05;												-- Integral gain per five-minute sample
-	$piKd = 3;												-- Derivative gain (hours)
-	$piAlpha = 0.08;											-- EMA coefficient, approximately 60 minutes
-	$piIMin = -5;												-- Minimum I contribution in C
-	$piIMax = 5;												-- Maximum I contribution in C
-	$piMin = -5;												-- Minimum total PI correction in C
-	$piMax = 5;												-- Maximum total PI correction in C
-	-- Evohome is temporarily OFF (12 C) during DHW: hold both I state and PI output.
-	-- Resume only after the valve is back, DHW has finished and the normal setpoint is restored.
-	if #hwState < 1 && @ThreeWay_Valve_State == 0 && ?roomTempSet > 12 && #rtSetpoint > 12 && isset(#rtTemp) && #rtTemp > 0 then
-		$piError = #rtSetpoint - #rtTemp;
-		$piP = $piKp * $piError;
-		-- Derivative on measurement avoids setpoint kick; first valid sample seeds history.
-		if #piRtPrev > 0 then
-			#piRtTrend = #piRtTrend * (1 - $piAlpha) + (#rtTemp - #piRtPrev) * 12 * $piAlpha;
+	$pcKp = 1.6;
+	$pcKi = 0.05;
+	$pcKd = 3;
+	$pcAlpha = 0.08;
+	$pcIMin = -5;
+	$pcIMax = 5;
+	$pcMin = -5;
+	$pcMax = 5;
+	-- D depends only on valid room temperature, not on the operating mode.
+	if isset(?roomTemp) && isset(#rtTemp) && #rtTemp > 0 then
+		if #pcRtPrev > 0 then
+			#pcRtTrend = #pcRtTrend * (1 - $pcAlpha) + (#rtTemp - #pcRtPrev) * 12 * $pcAlpha;
 		else
-			#piRtTrend = 0;
+			#pcRtTrend = 0;
 		end
-		#piRtPrev = #rtTemp;
-		$piD = min(max(0 - $piKd * #piRtTrend, -1), 1);
-		-- Integrate only while room heating is considered available.
-		if #chEnable == 1 && #hpHeatingMode == 1 && #hwState < 2 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 && #rtDelta <= #rtUpperThreshold then
-			-- Store the I contribution itself, always limited to the set bounderies.
-			$piIntegralNext = min(max(#piIntegral + $piKi * $piError, $piIMin), $piIMax);
-			$piCandidate = $piP + $piIntegralNext + $piD;
-			-- Conditional anti-windup allows unwinding but blocks further saturation.
-			if ($piCandidate <= $piMax || $piError <= 0) && ($piCandidate >= $piMin || $piError >= 0) then
-				#piIntegral = $piIntegralNext;
+		#pcRtPrev = #rtTemp;
+		$pcD = min(max(0 - $pcKd * #pcRtTrend, -1), 1);
+		-- P and total correction require a valid setpoint.
+		if isset(?roomTempSet) && isset(#rtSetpoint) && ?roomTempSet > 0 then
+			$pcError = #rtSetpoint - #rtTemp;
+			$pcP = $pcKp * $pcError;
+			-- Integral hold unless the compressor is running for space heating with a normal room setpoint.
+			-- Installation convention: night setback 16 C, normal heating >= 18 C; 17 C separates them.
+			-- Electrical DHW finishing (#hwState = 1) remains eligible.
+			if #cpState > 0 && #hpHeatingMode == 1 && #hwState < 2 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 && #rtSetpoint >= 17 then
+				$pcIntegralNext = min(max(#pcIntegral + $pcKi * $pcError, $pcIMin), $pcIMax);
+				$pcCandidate = $pcP + $pcIntegralNext + $pcD;
+				-- Conditional anti-windup allows unwinding but blocks further saturation.
+				if ($pcCandidate <= $pcMax || $pcError <= 0) && ($pcCandidate >= $pcMin || $pcError >= 0) then
+					#pcIntegral = $pcIntegralNext;
+				end
 			end
+			$pcOutput = $pcP + #pcIntegral + $pcD;
+			#pcCorrection = round(min(max($pcOutput, $pcMin), $pcMax));
 		end
-		-- The I contribution is held during interruptions and setpoint changes.
-		$piOutput = $piP + #piIntegral + $piD;
-		#piCorrection = round(min(max($piOutput, $piMin), $piMax));					-- Rounded correction for TaShift
 	else
-		-- Do not differentiate across a suspended or invalid sampling interval.
-		#piRtPrev = -1;
-		#piRtTrend = 0;
+		-- Invalid room-temperature sample: do not differentiate across the gap.
+		#pcRtPrev = -1;
+		#pcRtTrend = 0;
 	end
 end
 
@@ -725,28 +736,28 @@ end
 
 --[[
 TaShift2: Heating target management (part 2 of 2)
-Purpose:	Apply PI handover, 1 C target steps, outlet safety corrections and the zone-2 priority; send the zone-1 request.
-Explanation:	Receives $wcAdjusted from TaShift rather than recalculating it. The existing 10/15-minute PI step timing and original 2611.11
+Purpose:	Apply PID handover, 1 C target steps, outlet safety corrections and the zone-2 priority; send the zone-1 request.
+Explanation:	Receives $wcAdjusted from TaShift rather than recalculating it. The existing 10/15-minute PID step timing and original 2611.11
 		control expressions are retained. $wcAdjusted is only used when #cpState > 0; the compressor-off path uses the precomputed #taZ1ReqTemp.
-Result:		Final #taZ1ReqTemp, possible @SetZ1HeatRequestTemperature and PI-step state updates.
+Result:		Final #taZ1ReqTemp, possible @SetZ1HeatRequestTemperature and PID-step state updates.
 Called by:	TaShift via TaShift2($wcAdjusted) when heating is eligible.
 rule 17]]
 on TaShift2($wcAdjusted) then
-	-- Handover from startup to PI-controlled targets; Z2 direct override bypasses it.
+	-- Handover from startup to PID-controlled targets; Z2 direct override bypasses it.
 	if #cpState > 0 && @Defrosting_State == 0 && @Z2_Heat_Request_Temp <= 25 then
-		-- An active PI phase holds the current request until a step is approved.
-		if #piStepTime >= 0 then
+		-- An active PID phase holds the current request until a step is approved.
+		if #pcStepTime >= 0 then
 			#taZ1ReqTemp = @Z1_Heat_Request_Temp;
 		end
-		-- Each accepted PI step is capped at 1 C; the 15-minute escape restarts per step.
-		if (#hpOutsideTemp <= 7 || #cpRunSec >= 130 || #cpRunSec == -1) && ((#piStepTime < 0 &&
-				(#cpRunMin >= 15 || (#cpRunMin >= 2 && @Compressor_Freq <= #cpFreqTarget))) || (#piStepTime >= 0 &&
-				((#Time - #piStepTime + 10080) % 10080 >= 15 || ((#Time - #piStepTime + 10080) % 10080 >= 10 &&
+		-- Each accepted PID step is capped at 1 C; the 15-minute escape restarts per step.
+		if (#hpOutsideTemp <= 7 || #cpRunSec >= 130 || #cpRunSec == -1) && ((#pcStepTime < 0 &&
+				(#cpRunMin >= 15 || (#cpRunMin >= 2 && @Compressor_Freq <= #cpFreqTarget))) || (#pcStepTime >= 0 &&
+				((#Time - #pcStepTime + 10080) % 10080 >= 15 || ((#Time - #pcStepTime + 10080) % 10080 >= 10 &&
 				@Compressor_Freq <= #cpFreqTarget)))) then
-			if $wcAdjusted + #piCorrection > @Z1_Heat_Request_Temp then
-				#taZ1ReqTemp = min(@Z1_Heat_Request_Temp + 1, $wcAdjusted + #piCorrection);
-			elseif $wcAdjusted + #piCorrection < @Z1_Heat_Request_Temp then
-				#taZ1ReqTemp = max(@Z1_Heat_Request_Temp - 1, $wcAdjusted + #piCorrection);
+			if $wcAdjusted + #pcCorrection > @Z1_Heat_Request_Temp then
+				#taZ1ReqTemp = min(@Z1_Heat_Request_Temp + 1, $wcAdjusted + #pcCorrection);
+			elseif $wcAdjusted + #pcCorrection < @Z1_Heat_Request_Temp then
+				#taZ1ReqTemp = max(@Z1_Heat_Request_Temp - 1, $wcAdjusted + #pcCorrection);
 				-- Permit a 1 C downward step only within the 1.8 C outlet margin.
 				if @Main_Outlet_Temp > #taZ1ReqTemp + 1.8 then
 					#taZ1ReqTemp = @Z1_Heat_Request_Temp;
@@ -754,23 +765,23 @@ on TaShift2($wcAdjusted) then
 			else
 				#taZ1ReqTemp = @Z1_Heat_Request_Temp;
 			end
-			-- Reset the wait interval only when PI starts or a target step is accepted.
-			if #piStepTime < 0 || #taZ1ReqTemp != @Z1_Heat_Request_Temp then
-				#piStepTime = #Time;
+			-- Reset the wait interval only when PID starts or a target step is accepted.
+			if #pcStepTime < 0 || #taZ1ReqTemp != @Z1_Heat_Request_Temp then
+				#pcStepTime = #Time;
 			end
 		end
-		if #piStepTime >= 0 then
+		if #pcStepTime >= 0 then
 			if #taDeltaSec >= 80 && ceil(@Main_Outlet_Temp - 1.8) > @Z1_Heat_Request_Temp then
 				#taZ1ReqTemp = max(#taZ1ReqTemp, min(@Z1_Heat_Request_Temp + 1, ceil(@Main_Outlet_Temp - 1.8)));
-				#piStepTime = #Time;
+				#pcStepTime = #Time;
 			end
 			if #taDelta >= 3 && ceil(@Main_Outlet_Temp - 1.8) > @Z1_Heat_Request_Temp then
 				#taZ1ReqTemp = max(#taZ1ReqTemp, min(@Z1_Heat_Request_Temp + 1, ceil(@Main_Outlet_Temp - 1.8)));
-				#piStepTime = #Time;
+				#pcStepTime = #Time;
 			end
 		end
 	end
-	-- A direct zone-2 request takes priority over PI target management.
+	-- A direct zone-2 request takes priority over PID target management.
 	if @Z2_Heat_Request_Temp > 25 then
 		#taZ1ReqTemp = @Z2_Heat_Request_Temp;
 	end

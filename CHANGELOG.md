@@ -1,5 +1,36 @@
 # Changelog
 
+## 2612.08 — 2026-12-12 (candidate)
+
+- Timer 9: add `#rtSetpoint >= 17` to integral eligibility. Installation convention: night setback 16 C, normal room heating at least 18 C. Hold I during active night heating as well as existing ineligible operating states. P and D continue; negative integration at normal setpoints remains allowed subject to existing anti-windup.
+- Motivation: 12 December field discussion reported negative I accumulation during early compressor heating at the night setpoint and prolonged daytime room-temperature deficit. The threshold is installation-specific, not a universal PID rule.
+- Retain Kp 1.6, Ki 0.05, Kd 3 h, EMA, limits, DHW finishing eligibility, timing and TaShift. No new variables or timers. Static executable comparison confirms only the added gate and boot version string. On-device and field validation pending; reload resets I.
+
+## 2612.07 — 2026-12-12 (candidate)
+
+- Timer 9: increase Kp from 1.2 to 1.6 (+33%) to strengthen proportional response to room-temperature error. Keep Ki = 0.05 per five minutes, Kd = 3 h, EMA alpha = 0.08 and all limits unchanged.
+- Timer 9: change integral DHW gate from `#hwState < 1` to `#hwState < 2`, permitting integration during electrical DHW finishing when all existing space-heating compressor conditions hold. Active DHW, defrost, cooling and compressor-off still hold I.
+- Motivation: 11 December field observations discussed in #26 and PR #28: stable 2612.06 operation, weak morning response to setpoint increase and delayed I resumption during electrical DHW finishing. Static executable comparison confirms only these two functional edits plus the boot version string. No new timers or variables; on-device and field validation pending. Reload still resets I.
+
+## 2612.06 — 2026-12-10 (candidate)
+
+- Timer 9: calculate P and D independent of heat-pump mode; maintain D history through DHW, defrost and compressor stops. Integrate only during actual space-heating compressor operation; otherwise hold I. Remove CH-demand and synthetic 12 C setpoint gates. Retain all gains, limits, anti-windup and timings. No new variables or timers.
+- 10 December log: I fell from -1.532 to -2.690 before morning heat production; three subsequent internal compressor stops were observed. Causal contribution is plausible, not proven. Addresses #26.
+- HA: local Ramses temporary 5 C overrides for eight HR92 zones, three-hour expiry, reset at DHW end; living-room setpoint preserved. See docs/DHW-HR92-AUTOMATION.md. Full-cycle and on-device validation pending.
+
+## 2612.05 — 2026-12-09 (candidate)
+
+- Naming: replace the `pi` prefix with `pc` (PID Controller) in all 19 controller variables (5 global, 14 local). Update current source comments and naming glossary; historical release descriptions remain unchanged. No additional executable change after reverse mapping, no new variable slots or timers.
+
+- Timer 9: remove only the room-temperature upper-threshold condition from integral eligibility (option A, #26). The former proxy for room heat availability also blocked negative integration above +0.21 °C. With GPIO36 anticipation the room may remain above that threshold while heating continues. Allow signed integral adjustment whenever all other existing conditions permit, subject to unchanged anti-windup and ±5 °C clamps.
+- Preserve overnight/temporary-interruption I hold to retain structural weather-curve correction. Kp, Ki, Kd, EMA, output rounding, all timing, TaShift, HEMS, GPIO36 and start/stop logic unchanged. Monitor possible negative I accumulation when other zones demand heat but the living room does not. No new variables or timers. Static executable equivalence checked; device and field validation pending.
+
+## 2612.04 — 2026-12-08 (candidate)
+
+- GPIO36 Schedule Anticipation: initialize OFF; exactly 1 shifts all four temperature-dependent timer-4 start thresholds down by 0.3 °C and raises the timer-8 sustained overshoot threshold from 0.21 to 0.51 °C. GPIO OFF retains 2612.03 behavior.
+- Preserve the 07:00 exception, absolute 1.5 °C stop condition, 10-minute overshoot delay, existing start/restart eligibility, HEMS Dim hysteresis, PID, TaShift, DHW, cooling and defrost. No new globals or timers; two new local variables. No watchdog or timeout.
+- HA schedule evaluation is separate (PET10-infrastructuur#15). Static source equivalence and start/stop threshold checks performed; firmware parser and field tests pending.
+
 ## 2612.03 — 2026-12-07 (candidate)
 
 - Issue #21: combine filtered room-temperature PID and relaxed downward target margin to investigate lower-load modulation before room overshoot stops.
