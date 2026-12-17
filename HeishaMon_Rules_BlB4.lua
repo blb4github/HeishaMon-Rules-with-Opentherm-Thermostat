@@ -29,7 +29,7 @@ on System#Boot then
 end
 on timer=1 then
 	if isset(@Heatpump_State) && isset(@Operating_Mode_State) && isset(@Outside_Temp) && isset(@Z1_Heat_Request_Temp) && isset(@Compressor_Freq) &&
-		isset(?roomTempSet) && isset(?roomTemp) && isset(?chEnable) && isset(@ThreeWay_Valve_State) && isset(@Sterilization_State) then
+		isset(?roomTempSet) && isset(?roomTemp) && isset(?chEnable) then
 		#Time = %day * 1440 + %hour * 60 + %minute;
 		#cpStateChangeTime = #Time;
 		#chEnableChangeTime = #Time;
@@ -47,7 +47,7 @@ on timer=1 then
 		else
 			#cpState = 0;
 		end
-		if @ThreeWay_Valve_State == 1 || @Sterilization_State == 1 then
+		if @ThreeWay_Valve_State then
 			#hwState = 3;
 		end
 		#chEnable = ?chEnable;
@@ -309,27 +309,21 @@ on DHW($hwPeriodic) then
 			#hwNextForce = -99;
 		end
 	end
-	if $hwPeriodic == 0 && #hwState == 3 && isset(@ThreeWay_Valve_State) && @ThreeWay_Valve_State == 0 &&
-		isset(@Defrosting_State) && @Defrosting_State == 0 && isset(@Sterilization_State) && @Sterilization_State == 0 &&
-		isset(@Operating_Mode_State) && @Operating_Mode_State >= 0 && @Operating_Mode_State <= 8 && isset(@Heatpump_State) && (@Heatpump_State == 0 || @Heatpump_State == 1) then
+	if $hwPeriodic == 0 && #hwState == 3 && @ThreeWay_Valve_State == 0 &&
+		@Defrosting_State == 0 && @Sterilization_State == 0 then
 		#hpModeReq = @Operating_Mode_State;
+		#hpStateReq = @Heatpump_State;
 		if #hpModeReq == 4 then
 			#hpModeReq = 0;
 		elseif #hpModeReq == 5 then
 			#hpModeReq = 1;
-		end
-		#hpStateReq = @Heatpump_State;
-		if #hpModeReq == 3 || (#hpModeReq == 0 && #chEnable == 0) || (#hpModeReq == 1 && round(#clEnable) <= 0 && ?CoolingEnable == 0) then
+		elseif #hpModeReq == 3 then
 			#hpStateReq = 0;
 		end
-		#hpModePrev = -1;
-		#hpStatePrev = 1;
 		#hwState = 0;
-		#hwNextForce = 0;
 		#pcStepTime = -1;
 		#taDeltaSec = 0;
 		#taDelta = 0;
-		print('DHW: recovered after Rules reload');
 	end
 	if $hwPeriodic == 1 && @Defrosting_State == 0 && ?dhwEnable then
 		if %day == (#hwSterilizationDay -10) && %hour > 15 then
