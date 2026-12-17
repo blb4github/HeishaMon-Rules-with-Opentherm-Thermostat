@@ -2,7 +2,7 @@
 
 These are the rules I use to control a Panasonic heat pump with an OpenTherm thermostat. They are tailored to my installation; use them as inspiration and adapt the settings and integration to your own system.
 
-## Current version: 2612.11 (2026-12-17; candidate)
+## Current version: 2612.12 (2026-12-17; candidate)
 
 See [CHANGELOG.md](CHANGELOG.md) for the changes in each published version.
 
@@ -33,6 +33,14 @@ The `.lua` extension is a filename convention: these files use the **HeishaMon r
 6. Calculate weather compensation and use TaShift with room-temperature PID correction to adjust the heating target and support longer compressor runs.
 7. Control cooling using Home Assistant/OpenTherm enable and water-temperature requests.
 8. Handle the weekly clock rollover in compressor and thermostat elapsed-time calculations.
+
+### Recover DHW inherited at Rules reload (2612.12)
+
+A field test on 17 December confirmed that reloading 2612.11 during an active DHW run lets the Panasonic finish but leaves `#hwState = 3` indefinitely. The same missing transition is present in 2612.08. Timer 1 now waits for valid valve and sterilization inputs, and records inherited DHW/sterilization as state 3. Timer 8 suppresses both OM and HP state commands while in state 3, so native operation can finish. At the 30-second DHW evaluation, with valid OM (0–8) and HP state (0/1), valve back to space heating, no defrost and no sterilization, recover state 0, reset handover/overshoot counters and clear the Next transaction. Recovery does not depend on DHW enable.
+
+The previous OM and HP state cannot be reconstructed after a reload. Recovery explicitly maps Heat+DHW (4) to Heat (0) and Cool+DHW (5) to Cool (1); DHW-only (3) remains DHW-only and requests HP OFF. Other reported OM values are retained rather than guessing an unsupported mode. For Heat or Cool, adopt the actual HP state, except request OFF when the corresponding demand is absent (filtered CH off, or filtered plus raw cooling off). Never request a forced ON at recovery. Timer 4 resumes its normal control and timer 8 writes commands on the next evaluation. No new globals, locals, rules, GPIOs or timers. An already finished run before the new Rules load is not identifiable as inherited; live OM/HP state must then be checked.
+
+Host tests of translated DHW bodies: 4,608 inherited-state combinations (modes, HP state, demand, defrost, valve, sterilization, DHW enable and invocation); 12,288 ordinary DHW comparisons against 2612.11; six invalid-input cases; startup/command guards and annotated/loadable equivalence verified. Actual device parser/jump-limit acceptance and a reload-during-DHW field test remain pending.
 
 ### Unified DHW rule (2612.11)
 
