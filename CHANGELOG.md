@@ -1,5 +1,11 @@
 # Changelog
 
+## 2612.10 — 2026-12-17 (candidate)
+
+- Timer 4: sustained room-overshoot stop enabled from 09:00, previously 10:00; other stop/start conditions and DHW quiet-mode period unchanged.
+- Timer 9: directional anti-windup blocks negative I integration at running frequency below 21 Hz if the candidate rounded PID request is below the current Z1 request and a 1 C downward step would violate TaShift2's 1.8 C outlet margin; only when Z2 does not directly override PID. Positive updates, internal anti-windup, eligibility, gains and timing unchanged. One local diagnostic variable; no new globals, rules, timers or GPIOs.
+- Motivation: 16 December field log, I -1.534 to -3.027 C; first run contributed -0.983 C net. See README for the physical-veto predicate and validation scope. Device parser and field validation pending.
+
 ## 2612.09 — 2026-12-14 (candidate)
 
 - DHW Next uses the installation-specific DHW target 49 °C as a one-shot request (normal target 50 °C, delta −8 °C). Set 50 °C to cancel before acceptance. Timer 8 evaluates every 30 s; the extra request waits for both #cpState and reported compressor frequency to be zero, no defrost/sterilization, DHW enabled and matching requested/actual operating state. Regular timer-5 triggers retain priority and use 50 °C for their thresholds when the marker is present. A regular or already-active DHW run can consume the marker. Restore 50 °C, save/restore operating mode and HP state, wait for readback, and issue ForceDHW once if needed. If the tank is already at target, clear the marker without a run. One new global (#hwNextForce), one local ($hwTarget), three shared subrules, no new GPIO/timer. Confirmation timeout is approximately ten minutes per phase (paused during defrost or DHW disable); retry inhibition remains until the marker clears if restoration fails. Existing 2612.08b TaShift diagnostics are retained. The 49 °C target is reserved for this installation, not a general-purpose DHW setting. Device parser/jump-limit acceptance, command readback, forced start, cancellation, timeout, normal DHW/sterilization and restoration require field validation.
