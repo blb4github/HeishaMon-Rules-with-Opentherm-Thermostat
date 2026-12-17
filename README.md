@@ -2,7 +2,7 @@
 
 These are the rules I use to control a Panasonic heat pump with an OpenTherm thermostat. They are tailored to my installation; use them as inspiration and adapt the settings and integration to your own system.
 
-## Current version: 2612.09 (2026-12-14; candidate)
+## Current version: 2612.10 (2026-12-17; candidate)
 
 See [CHANGELOG.md](CHANGELOG.md) for the changes in each published version.
 
@@ -33,6 +33,13 @@ The `.lua` extension is a filename convention: these files use the **HeishaMon r
 6. Calculate weather compensation and use TaShift with room-temperature PID correction to adjust the heating target and support longer compressor runs.
 7. Control cooling using Home Assistant/OpenTherm enable and water-temperature requests.
 8. Handle the weekly clock rollover in compressor and thermostat elapsed-time calculations.
+
+### Morning stop gate and directional TaShift anti-windup (2612.10)
+
+- Timer 4: allow the existing sustained room-overshoot stop from 09:00 instead of 10:00 (`%hour >= 9`); the 10-minute overshoot delay, minimum compressor runtime, outside-temperature gate, restart override and alternative stop conditions are unchanged. The unrelated DHW quiet-mode time window is unchanged.
+- Timer 9: retain all integral eligibility gates and internal +/-5 C anti-windup. Block only a negative I update when reported compressor frequency is above zero and below 21 Hz, Z2 does not directly override the PID target, the rounded/clamped candidate PID target (including the existing Z2 baseline adjustment) is below the actual Z1 request, and the 1 C downward step would violate TaShift2's existing 1.8 C outlet margin. Positive integration remains eligible to unwind I. The 10/15-minute handover/step wait is not treated as saturation. This is a conservative physical-veto test, not a change to TaShift itself.
+- Evidence: 16 December field log (288 timer-9 evaluations): I fell from -1.534 to -3.027 C; -0.983 C net during the first run. At 09:00 the room was about 0.8 C above setpoint and I was about -2.0 C, versus -2.517 C at 10:00. 74 of 93 negative updates occurred at 19–20 Hz with the actual Z1 target higher than the PID target. This last statistic is diagnostic, not proof that all those updates meet the new physical-veto condition.
+- One new local diagnostic variable (`$pcDownBlocked`); no globals, rules, GPIOs or timers added. Gains, D calculation, clamps, DHW Next, TaShift and GPIO36 unchanged. Offline predicate checks passed, including direction, frequency, Z2 and the outlet-margin boundary. A fixed-input replay of the December 16 log reproduced the old final I to within 0.0004 C; the new predicate would have vetoed 73 observed negative updates using logged I, and replay with recalculated I produced about -1.64 C instead of -3.03 C (63 vetoes). This holds historical telemetry and compressor behavior fixed, so is not a prediction of closed-loop behavior or of the earlier stop gate. Device parser/jump-limit acceptance and field validation are pending; a Rules reload initializes I to zero.
 
 ### DHW Next (2612.09)
 
