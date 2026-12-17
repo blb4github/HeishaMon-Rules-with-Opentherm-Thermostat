@@ -64,15 +64,15 @@ timer=1: Startup initialization
 Purpose:	Initialize live state once the required heat-pump and OpenTherm values exist.
 Explanation:	Eight required inputs are checked with isset(). If an input is missing, initialization retries after five seconds; the other periodic timers are
 		scheduled only on the successful branch. The current operating mode, heat-pump state, room values and baseline target are copied into controller
-		state. If the compressor is already running, state 2 and a 1999-second sentinel avoid treating it as a fresh start. A DHW valve or sterilization state detected
-		at startup uses #hwState = 3 until fast DHW recovery after the valve returns. The existing timer-start order and delays are retained.
+		state. If the compressor is already running, state 2 and a 1999-second sentinel avoid treating it as a fresh start. A DHW valve state detected
+		at startup uses #hwState = 3. The existing timer-start order and delays are retained.
 Result:		Initial # state from live inputs; schedules timers 2 through 10.
 Called by:	System#Boot after 10 seconds; retries every 5 seconds until ready.
 rule 02]]
 on timer=1 then
-	-- Do not start periodic control until these ten required inputs are valid.
+	-- Do not start periodic control until these eight required inputs are valid.
 	if isset(@Heatpump_State) && isset(@Operating_Mode_State) && isset(@Outside_Temp) && isset(@Z1_Heat_Request_Temp) && isset(@Compressor_Freq) &&
-		isset(?roomTempSet) && isset(?roomTemp) && isset(?chEnable) && isset(@ThreeWay_Valve_State) && isset(@Sterilization_State) then
+		isset(?roomTempSet) && isset(?roomTemp) && isset(?chEnable) then
 		#Time = %day * 1440 + %hour * 60 + %minute;
 		#cpStateChangeTime = #Time;
 		#chEnableChangeTime = #Time;
@@ -91,8 +91,8 @@ on timer=1 then
 		else
 			#cpState = 0;
 		end
-		-- If DHW or sterilization is active at reload, record it without restarting DHW control.
-		if @ThreeWay_Valve_State == 1 || @Sterilization_State == 1 then
+		-- If DHW is active at reload, record it without restarting DHW control.
+		if @ThreeWay_Valve_State then
 			#hwState = 3;					-- DHW already in progress at reload
 		end
 		#chEnable = ?chEnable;
@@ -471,32 +471,23 @@ on DHW($hwPeriodic) then
 			#hwNextForce = -99;
 		end
 	end
-	-- Release a DHW run inherited at reload only after the valve returns, with no defrost or sterilization.
-	-- The pre-DHW OM/HP state was lost at reload; strip DHW from the supported combined modes.
-	-- Adopt current HP state except when the resulting mode has no demand; never force an ON here.
-	-- Keep DHW-only mode idle and leave other operating modes as reported.
-	-- Independent of dhwEnable: an interrupted/disabled run must not strand state 3.
-	if $hwPeriodic == 0 && #hwState == 3 && isset(@ThreeWay_Valve_State) && @ThreeWay_Valve_State == 0 &&
-		isset(@Defrosting_State) && @Defrosting_State == 0 && isset(@Sterilization_State) && @Sterilization_State == 0 &&
-		isset(@Operating_Mode_State) && @Operating_Mode_State >= 0 && @Operating_Mode_State <= 8 && isset(@Heatpump_State) && (@Heatpump_State == 0 || @Heatpump_State == 1) then
+	-- Recover after reload once the valve returns, without defrost or sterilization.
+	-- Use live mode and state; the normal thermostat control takes over after recovery.
+	if $hwPeriodic == 0 && #hwState == 3 && @ThreeWay_Valve_State == 0 &&
+		@Defrosting_State == 0 && @Sterilization_State == 0 then
 		#hpModeReq = @Operating_Mode_State;
+		#hpStateReq = @Heatpump_State;
 		if #hpModeReq == 4 then
 			#hpModeReq = 0;
 		elseif #hpModeReq == 5 then
 			#hpModeReq = 1;
-		end
-		#hpStateReq = @Heatpump_State;
-		if #hpModeReq == 3 || (#hpModeReq == 0 && #chEnable == 0) || (#hpModeReq == 1 && round(#clEnable) <= 0 && ?CoolingEnable == 0) then
+		elseif #hpModeReq == 3 then
 			#hpStateReq = 0;
 		end
-		#hpModePrev = -1;
-		#hpStatePrev = 1;
 		#hwState = 0;
-		#hwNextForce = 0;
 		#pcStepTime = -1;
 		#taDeltaSec = 0;
 		#taDelta = 0;
-		print('DHW: recovered after Rules reload');
 	end
 	if $hwPeriodic == 1 && @Defrosting_State == 0 && ?dhwEnable then
 		-- Preserve the regular 15-minute tank sample and weekly reset after dispatch.
