@@ -1,5 +1,5 @@
 -- This is the maintained source file; generate a loadable version with the minify tool. https://github.com/klaashoekstra94/heishamon_rules_minify
--- Version: 2612.09 (DHW Next; TaShift debug retained)
+-- Version: 2612.10 (morning stop gate and directional TaShift anti-windup)
 -- Requires the HeishaMon Rules build supporting more than 127 variables and GPIO33/34/35/36 configured for the intended use.
 
 --[[
@@ -24,7 +24,7 @@ Result:		Selected # state variables; starts timer=1.
 Called by:	System boot; timer=1 is first scheduled after 10 seconds.
 rule 01]]
 on System#Boot then
-	print('BLB Heishamon_rules_2612.09.lua');
+	print('BLB Heishamon_rules_2612.10.lua');
 	-- Initialize state without reading unavailable boot-time inputs.
 	#chStateMin = -1;					-- Signed minutes: on > 0, off < 0
 	#chEnableChangeTime = -1;
@@ -304,8 +304,9 @@ on timer=4 then
 
 			-- Stop heating only when room-demand and compressor timing conditions
 			-- permit it; avoid unnecessary circulation-pump stops in cold weather.
+			-- Sustained room overshoot may stop heating from 09:00, one hour earlier than 2612.09.
 			elseif ((#rtHighStartTime >= 0 && (#Time - #rtHighStartTime + 10080) % 10080 >= 10 &&
- 				%hour > 9) || #rtDelta > 1.5 || (#chEnable == 0 && #chStateMin < -30)) &&
+ 				%hour >= 9) || #rtDelta > 1.5 || (#chEnable == 0 && #chStateMin < -30)) &&
 				(#cpRunMin > 60 || #cpState == 0 || $chOverNight) && (#hpOutsideTemp > 4 || (#chEnable == 0 && $chOverNight)) &&
 				$chRestartAllowed == 0 && #hpStateReq != 0 then
 				#hpStateReq = 0;										-- Request heat pump OFF
@@ -616,7 +617,8 @@ Explanation: P follows room error; D follows measured room temperature continuou
         I integrates only during actual space-heating compressor operation with room setpoint >= 17 C; otherwise retain its previous contribution.
         The HA DHW automation now temporarily closes HR92 zones individually, leaving the living-room setpoint unchanged.
         Kp = 1.6; Ki = 0.05 per five minutes; D uses EMA alpha 0.08, Kd = 3 h and a +/-1 C clamp.
-        Integral and total output limits remain +/-5 C; conditional anti-windup is unchanged.
+        Integral and total output limits remain +/-5 C. Directional anti-windup also blocks negative integration when
+        minimum-frequency operation and the TaShift2 outlet margin prevent the candidate downward target step.
 Result: #pcIntegral and #pcCorrection (degrees C).
 Called by: Scheduled from timer=1 after 55 seconds; repeats every 300 seconds.
 rule 13]]
@@ -650,8 +652,14 @@ on timer=9 then
 			if #cpState > 0 && #hpHeatingMode == 1 && #hwState < 2 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 && #rtSetpoint >= 17 then
 				$pcIntegralNext = min(max(#pcIntegral + $pcKi * $pcError, $pcIMin), $pcIMax);
 				$pcCandidate = $pcP + $pcIntegralNext + $pcD;
-				-- Conditional anti-windup allows unwinding but blocks further saturation.
-				if ($pcCandidate <= $pcMax || $pcError <= 0) && ($pcCandidate >= $pcMin || $pcError >= 0) then
+				-- Match the TaShift2 physical veto for a 1 C downward step; do not treat step timing as saturation.
+				-- Only negative integration is blocked, at reported low running frequency and with PID (not Z2 override) eligible.
+				-- Use the rounded/clamped candidate and the same zone-2-adjusted baseline as TaShift2.
+				-- Existing internal anti-windup remains in force; positive integration can unwind the negative I.
+				$pcDownBlocked = $pcError < 0 && @Compressor_Freq > 0 && @Compressor_Freq < 21 && @Z2_Heat_Request_Temp <= 25 &&
+					#wcTarget + min(max(@Z2_Heat_Request_Temp - 20, -5), 5) + round(min(max($pcCandidate, $pcMin), $pcMax)) < @Z1_Heat_Request_Temp &&
+					@Main_Outlet_Temp > @Z1_Heat_Request_Temp - 1 + 1.8;
+				if ($pcCandidate <= $pcMax || $pcError <= 0) && ($pcCandidate >= $pcMin || $pcError >= 0) && $pcDownBlocked != 1 then
 					#pcIntegral = $pcIntegralNext;
 				end
 			end

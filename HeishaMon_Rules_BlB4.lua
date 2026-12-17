@@ -1,5 +1,5 @@
 on System#Boot then
-	print('BLB Heishamon_rules_2612.09.lua');
+	print('BLB Heishamon_rules_2612.10.lua');
 	#chStateMin = -1;
 	#chEnableChangeTime = -1;
 	#otCHOffStartTime = -1;
@@ -172,7 +172,7 @@ on timer=4 then
 				#hpStateReq != 1 then
 				#hpStateReq = 1;
 			elseif ((#rtHighStartTime >= 0 && (#Time - #rtHighStartTime + 10080) % 10080 >= 10 &&
- 				%hour > 9) || #rtDelta > 1.5 || (#chEnable == 0 && #chStateMin < -30)) &&
+ 				%hour >= 9) || #rtDelta > 1.5 || (#chEnable == 0 && #chStateMin < -30)) &&
 				(#cpRunMin > 60 || #cpState == 0 || $chOverNight) && (#hpOutsideTemp > 4 || (#chEnable == 0 && $chOverNight)) &&
 				$chRestartAllowed == 0 && #hpStateReq != 0 then
 				#hpStateReq = 0;
@@ -415,7 +415,10 @@ on timer=9 then
 			if #cpState > 0 && #hpHeatingMode == 1 && #hwState < 2 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 && #rtSetpoint >= 17 then
 				$pcIntegralNext = min(max(#pcIntegral + $pcKi * $pcError, $pcIMin), $pcIMax);
 				$pcCandidate = $pcP + $pcIntegralNext + $pcD;
-				if ($pcCandidate <= $pcMax || $pcError <= 0) && ($pcCandidate >= $pcMin || $pcError >= 0) then
+				$pcDownBlocked = $pcError < 0 && @Compressor_Freq > 0 && @Compressor_Freq < 21 && @Z2_Heat_Request_Temp <= 25 &&
+					#wcTarget + min(max(@Z2_Heat_Request_Temp - 20, -5), 5) + round(min(max($pcCandidate, $pcMin), $pcMax)) < @Z1_Heat_Request_Temp &&
+					@Main_Outlet_Temp > @Z1_Heat_Request_Temp - 1 + 1.8;
+				if ($pcCandidate <= $pcMax || $pcError <= 0) && ($pcCandidate >= $pcMin || $pcError >= 0) && $pcDownBlocked != 1 then
 					#pcIntegral = $pcIntegralNext;
 				end
 			end
