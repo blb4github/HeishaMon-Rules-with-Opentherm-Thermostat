@@ -2,7 +2,7 @@
 
 These are the rules I use to control a Panasonic heat pump with an OpenTherm thermostat. They are tailored to my installation; use them as inspiration and adapt the settings and integration to your own system.
 
-## Current version: 2612.08 (2026-12-12; candidate)
+## Current version: 2612.09 (2026-12-14; candidate)
 
 See [CHANGELOG.md](CHANGELOG.md) for the changes in each published version.
 
@@ -37,6 +37,10 @@ Minimise electricity consumption while maintaining comfort and a controlled numb
 6. Calculate weather compensation and use TaShift with room-temperature PID correction to adjust the heating target and support longer compressor runs.
 7. Control cooling using Home Assistant/OpenTherm enable and water-temperature requests.
 8. Handle the weekly clock rollover in compressor and thermostat elapsed-time calculations.
+
+### DHW Next (2612.09)
+
+DHW Next uses the installation-specific DHW target 49 °C as a one-shot request (normal target 50 °C, delta −8 °C). Set 50 °C to cancel before acceptance. Timer 8 evaluates every 30 s; the extra request waits for both #cpState and reported compressor frequency to be zero, no defrost/sterilization, DHW enabled and matching requested/actual operating state. Regular timer-5 triggers retain priority and use 50 °C for their thresholds when the marker is present. A regular or already-active DHW run can consume the marker. Restore 50 °C, save/restore operating mode and HP state, wait for readback, and issue ForceDHW once if needed. If the tank is already at target, clear the marker without a run. One new global (#hwNextForce), one local ($hwTarget), three shared subrules, no new GPIO/timer. Confirmation timeout is approximately ten minutes per phase (paused during defrost or DHW disable); retry inhibition remains until the marker clears if restoration fails. Existing 2612.08b TaShift diagnostics are retained. The 49 °C target is reserved for this installation, not a general-purpose DHW setting. Device parser/jump-limit acceptance, command readback, forced start, cancellation, timeout, normal DHW/sterilization and restoration require field validation.
 
 ### Night setback integral hold (2612.08)
 
@@ -241,7 +245,7 @@ This is **an initialisation-order guard**, not a three-minute ban on lowering th
 
 1. Save a copy of your existing rules and check the settings and integration above.
 2. Load the contents of `HeishaMon_Rules_BlB4.lua` into the HeishaMon rules editor, without Markdown fences.
-3. Check the boot log for `BLB Heishamon_rules_2612.08.lua`. If some inputs are not ready, look for `timer=1: waiting for HP / OT values` and confirm the periodic timers start once initialization succeeds. Check the Rules engine supports more than 127 variable slots and `gpio(33)`.
+3. Check the boot log for `BLB Heishamon_rules_2612.09.lua`. If some inputs are not ready, look for `timer=1: waiting for HP / OT values` and confirm the periodic timers start once initialization succeeds. Check the Rules engine supports more than 127 variable slots and `gpio(33)`.
 4. Verify that `#OutsideTemp` and `#HPStateP` are numeric, `?roomTempSet` and `?roomTemp` contain the intended values, and unwanted repeated `@SetHeatpump` commands do not occur.
 5. Monitor real operation, including heat-pump starts, compressor frequency, target temperature and defrosts. A successful load does not by itself validate physical control behavior.
 
