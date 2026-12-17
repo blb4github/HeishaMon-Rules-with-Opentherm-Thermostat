@@ -2,9 +2,9 @@
 
 ## 2612.12 — 2026-12-17 (candidate)
 
-- Fix inherited DHW state 3 after Rules reload (field-confirmed on 2612.11, also present in 2612.08): detect valve/sterilization on boot, suppress OM/HP writes during the inherited run, and release state 3 in DHW(0) after valve return and no defrost/sterilization with valid actual mode/state. Independent of DHW enable.
-- Conservative recovery because prior OM/HP state is lost: 4→0, 5→1, 3 remains DHW-only with HP OFF; other mode values retained. Adopt actual HP state for space modes, request OFF when corresponding CH/cooling demand is absent. Never force ON during recovery. Reset PID handover and overshoot counters; ordinary DHW Next unchanged. No new timers, rules, variables or GPIOs.
-- Host checks: 4,608 inherited-state combinations, 12,288 ordinary DHW comparisons, six invalid cases and boot/command guards. Source variants match; on-device parser/jump-limit and physical validation pending.
+- Fix inherited DHW state 3 after Rules reload (field-confirmed on 2612.11, also present in 2612.08): keep timer 1 unchanged, suppress OM/HP writes during the inherited run, and release state 3 in DHW(0) after valve return and no defrost/sterilization. Recovery independent of DHW enable; reset PID handover/overshoot state.
+- Prior OM/HP state is lost: map 4→0, 5→1, 3 remains DHW-only with HP OFF; otherwise adopt actual OM/HP state. Normal thermostat control resumes existing start/stop decisions. No extra variables, rules, timers, GPIOs or boot checks.
+- Host checks of simplified implementation: 576 inherited-state combinations, 12,288 ordinary DHW comparisons, unchanged timer 1 and command guards. Source variants match; on-device parser/jump-limit and physical validation pending.
 
 ## 2612.11 — 2026-12-17 (candidate)
 
