@@ -1,5 +1,5 @@
 on System#Boot then
-	print('BLB Heishamon_rules_2612.11.lua');
+	print('BLB Heishamon_rules_2612.12.lua');
 	#chStateMin = -1;
 	#chEnableChangeTime = -1;
 	#otCHOffStartTime = -1;
@@ -309,6 +309,20 @@ on DHW($hwPeriodic) then
 			#hwNextForce = -99;
 		end
 	end
+	if $hwPeriodic == 0 && #hwState == 3 && @ThreeWay_Valve_State == 0 &&
+		@Defrosting_State == 0 && @Sterilization_State == 0 then
+		#hpStateReq = @Heatpump_State;
+		#hpModeReq = @Operating_Mode_State;
+		if #hpModeReq == 4 || #hpModeReq == 3 then
+			#hpModeReq = 0;
+		elseif #hpModeReq == 5 then
+			#hpModeReq = 1;
+		end
+		#hwState = 0;
+		#pcStepTime = -1;
+		#taDeltaSec = 0;
+		#taDelta = 0;
+	end
 	if $hwPeriodic == 1 && @Defrosting_State == 0 && ?dhwEnable then
 		if %day == (#hwSterilizationDay -10) && %hour > 15 then
 			#hwSterilizationDay = #hwSterilizationDay - 10;
@@ -456,7 +470,7 @@ on timer=8 then
 		?coolingState = 0;
 	end
 	#hpOutsideTemp = (#hpOutsideTemp * 59 + @Outside_Temp)/60;
-	if @Operating_Mode_State != #hpModeReq then
+	if @Operating_Mode_State != #hpModeReq && #hwState != 3 then
 		@SetOperationMode = #hpModeReq;
 	end
 	if @Heatpump_State != #hpStateReq && #hwState != 3 then

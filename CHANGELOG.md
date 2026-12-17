@@ -1,5 +1,11 @@
 # Changelog
 
+## 2612.12 — 2026-12-17 (candidate)
+
+- Fix inherited DHW state 3 after Rules reload (field-confirmed on 2612.11, also present in 2612.08): keep timer 1 unchanged, suppress OM/HP writes during the inherited run, and release state 3 in DHW(0) after valve return and no defrost/sterilization. Recovery independent of DHW enable; reset PID handover/overshoot state.
+- Prior OM/HP state is lost: adopt actual HP state as at startup; map 3/4→0 and 5→1, preserving other modes. Normal thermostat control resumes existing start/stop decisions. No extra variables, rules, timers, GPIOs or boot checks.
+- Host checks of simplified implementation: 576 inherited-state combinations, 12,288 ordinary DHW comparisons, unchanged timer 1 and command guards. Source variants match; on-device parser/jump-limit and physical validation pending.
+
 ## 2612.11 — 2026-12-17 (candidate)
 
 - Consolidate DHWStart, DHWRestore and DHWNext plus the existing timer-5 body into one parameterized DHW rule immediately below timer 5. Timer 5 calls DHW(1) every 900 s; timer 8 calls DHW(0) every 30 s. Shared local action dispatch retains a single start and restore path. Only timer 5 updates the 15-minute tank sample; only timer 8 advances the Next timeout.

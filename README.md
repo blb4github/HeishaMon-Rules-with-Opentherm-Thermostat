@@ -2,7 +2,7 @@
 
 These are the rules I use to control a Panasonic heat pump with an OpenTherm thermostat. They are tailored to my installation; use them as inspiration and adapt the settings and integration to your own system.
 
-## Current version: 2612.11 (2026-12-17; candidate)
+## Current version: 2612.12 (2026-12-17; candidate)
 
 See [CHANGELOG.md](CHANGELOG.md) for the changes in each published version.
 
@@ -33,6 +33,14 @@ The `.lua` extension is a filename convention: these files use the **HeishaMon r
 6. Calculate weather compensation and use TaShift with room-temperature PID correction to adjust the heating target and support longer compressor runs.
 7. Control cooling using Home Assistant/OpenTherm enable and water-temperature requests.
 8. Handle the weekly clock rollover in compressor and thermostat elapsed-time calculations.
+
+### Recover DHW inherited at Rules reload (2612.12)
+
+A field test on 17 December confirmed that reloading 2612.11 during an active DHW run lets the Panasonic finish but leaves `#hwState = 3` indefinitely. The same missing transition is present in 2612.08. Timer 1 is unchanged: it records state 3 if the DHW valve is active at reload. Timer 8 suppresses both OM and HP state commands while in state 3. At the 30-second DHW evaluation, once the valve returns and neither defrost nor sterilization is active, set state 0 and reset PID handover/overshoot counters. Recovery is independent of DHW enable.
+
+The previous OM and HP state cannot be recovered after a reload. Adopt actual HP on/off state as at normal startup, without a separate start/stop decision. Map Heat+DHW (4) and DHW-only (3) to Heat (0), and Cool+DHW (5) to Cool (1). Other modes are preserved. Normal thermostat control in timer 4 resumes its existing start/stop decisions; no forced ON during recovery. No added telemetry checks or initialization changes in timer 1, no new variables, rules, GPIOs or timers. An already finished run before the new Rules load is not identifiable as inherited; inspect live OM/HP state in that case.
+
+Host tests of the simplified translated DHW bodies: 576 inherited-state combinations (modes, HP state, defrost, valve, sterilization, DHW enable and invocation); 12,288 ordinary DHW comparisons against 2612.11. Timer 1 is identical to 2612.11, both command guards and annotated/loadable equivalence verified. Actual device parser/jump-limit acceptance and a reload-during-DHW field test remain pending.
 
 ### Unified DHW rule (2612.11)
 
