@@ -2,7 +2,7 @@
 
 These are the rules I use to control a Panasonic heat pump with an OpenTherm thermostat. They are tailored to my installation; use them as inspiration and adapt the settings and integration to your own system.
 
-## Current version: 2612.10 (2026-12-17; candidate)
+## Current version: 2612.11 (2026-12-17; candidate)
 
 See [CHANGELOG.md](CHANGELOG.md) for the changes in each published version.
 
@@ -33,6 +33,12 @@ The `.lua` extension is a filename convention: these files use the **HeishaMon r
 6. Calculate weather compensation and use TaShift with room-temperature PID correction to adjust the heating target and support longer compressor runs.
 7. Control cooling using Home Assistant/OpenTherm enable and water-temperature requests.
 8. Handle the weekly clock rollover in compressor and thermostat elapsed-time calculations.
+
+### Unified DHW rule (2612.11)
+
+DHW scheduling and DHW Next now share one rule, `DHW($hwPeriodic)`, immediately below timer 5. Timer 5 invokes `DHW(1)` every 900 seconds for the regular schedule, low-temperature and temperature-drop checks, sterilization, ordinary completion and the tank-temperature sample. Timer 8 invokes `DHW(0)` every 30 seconds, after normal command writes, for the 49 C marker, confirmation, ForceDHW and timeout. Only the fast path advances the confirmation counter. Separate conditional blocks select a local action (0 none, 1 start, 2 restore, 3 timeout restore); a single shared start/restore section performs it. Regular housekeeping remains after dispatch and only on the slow path. No new timer, GPIO or global; two fewer rule blocks (18 vs 20), one additional local action variable and one parameter. All 2612.09/10 thresholds, timing, interlocks and commands are retained.
+
+Host behavioral comparison of the actual old/new DHW bodies (translated for a test harness with mocked telemetry and command callbacks): 60,000 randomized single-call comparisons and a five-call sequential marker/readback/force/valve/completion scenario matched final global state, command/log order and timer calls. Annotated and loadable source match after stripping comments and whitespace. The separate branch structure avoids a single enclosing jump over the whole DHW body; actual target Rules bytecode compilation and the 255-instruction jump-range check remain pending, as does field validation. Reload initializes I as before.
 
 ### Morning stop gate and directional TaShift anti-windup (2612.10)
 
