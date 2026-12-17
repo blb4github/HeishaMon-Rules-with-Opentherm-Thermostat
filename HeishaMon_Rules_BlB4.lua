@@ -311,14 +311,12 @@ on DHW($hwPeriodic) then
 	end
 	if $hwPeriodic == 0 && #hwState == 3 && @ThreeWay_Valve_State == 0 &&
 		@Defrosting_State == 0 && @Sterilization_State == 0 then
-		#hpModeReq = @Operating_Mode_State;
 		#hpStateReq = @Heatpump_State;
-		if #hpModeReq == 4 then
+		#hpModeReq = @Operating_Mode_State;
+		if #hpModeReq == 4 || #hpModeReq == 3 then
 			#hpModeReq = 0;
 		elseif #hpModeReq == 5 then
 			#hpModeReq = 1;
-		elseif #hpModeReq == 3 then
-			#hpStateReq = 0;
 		end
 		#hwState = 0;
 		#pcStepTime = -1;
