@@ -1,5 +1,11 @@
 # Changelog
 
+## 2612.11 — 2026-12-17 (candidate)
+
+- Consolidate DHWStart, DHWRestore and DHWNext plus the existing timer-5 body into one parameterized DHW rule immediately below timer 5. Timer 5 calls DHW(1) every 900 s; timer 8 calls DHW(0) every 30 s. Shared local action dispatch retains a single start and restore path. Only timer 5 updates the 15-minute tank sample; only timer 8 advances the Next timeout.
+- Preserve 2612.09/10 DHW conditions, priority, mode/state restoration, 49/50 C marker, ForceDHW, timeout inhibition, sterilis­ation and all normal control logic. 18 rules instead of 20; one local action and one parameter added; no globals, timers or GPIO added.
+- Host behavioral comparison: 60,000 single-call comparisons and five-call sequential scenario match final global state and command/log/timer order; annotated/executable equivalence checked. Actual device Rules compilation/jump-range and field validation pending.
+
 ## 2612.10 — 2026-12-17 (candidate)
 
 - Timer 4: sustained room-overshoot stop enabled from 09:00, previously 10:00; other stop/start conditions and DHW quiet-mode period unchanged.

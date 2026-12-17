@@ -1,5 +1,5 @@
 on System#Boot then
-	print('BLB Heishamon_rules_2612.10.lua');
+	print('BLB Heishamon_rules_2612.11.lua');
 	#chStateMin = -1;
 	#chEnableChangeTime = -1;
 	#otCHOffStartTime = -1;
@@ -206,7 +206,11 @@ on timer=4 then
 end
 on timer=5 then
 	setTimer(5,900);
-	if @Defrosting_State == 0 && ?dhwEnable then
+	DHW(1);
+end
+on DHW($hwPeriodic) then
+	$hwAction = 0;
+	if $hwPeriodic == 1 && @Defrosting_State == 0 && ?dhwEnable then
 		$hwStartHour = 13;
 		if (%month > 3 && %month < 9) && %hour == 8 && #hpOutsideTemp > 20 then
 			$hwStartHour = 8;
@@ -221,7 +225,7 @@ on timer=5 then
 		$hwLowOrDrop = @DHW_Temp <= ($hwTarget + @DHW_Heat_Delta - 5) || @DHW_Temp < (#hwTempLast - 5);
 		$hwScheduleEligible = (%day == #hwSterilizationDay && @DHW_Temp < 50) || (((%day == #hwComfortDay && gpio(34) != 1) || gpio(35) == 1) && @DHW_Temp < ($hwTarget - 3)) || (@DHW_Temp < ($hwTarget + @DHW_Heat_Delta));
 		if #hwState < 1 && @ThreeWay_Valve_State == 0 && (($hwDeepLow) || (%hour >= 9 && ($hwLowOrDrop)) || (%hour == $hwStartHour && ($hwScheduleEligible))) then
-			DHWStart();
+			$hwAction = 1;
 		elseif #hwState > 0 && #hwState < 3 then
 			if %day > (#hwSterilizationDay - 2) && @ThreeWay_Valve_State == 1 && #cpState > 0 && @Sterilization_State != 1 then
 				@SetForceSterilization = 1;
@@ -229,9 +233,83 @@ on timer=5 then
 			elseif #hwNextForce == 0 && @DHW_Target_Temp != 49 && @ThreeWay_Valve_State == 0 && @DHW_Temp >= @DHW_Target_Temp && @Defrosting_State == 0 && @Sterilization_State == 1 then
 				#hwState = 1;
 			elseif #hwNextForce == 0 && @DHW_Target_Temp != 49 && @ThreeWay_Valve_State == 0 && @DHW_Temp >= @DHW_Target_Temp && @Defrosting_State == 0 && @Sterilization_State == 0 then
-				DHWRestore();
+				$hwAction = 2;
 			end
 		end
+	end
+	if $hwPeriodic == 0 && @Defrosting_State == 0 && ?dhwEnable then
+		if #hwState == 2 && #hwNextForce != 0 then
+			if @DHW_Target_Temp == 49 then
+				@SetDHWTemp = 50;
+			elseif @DHW_Target_Temp == 50 && @Heatpump_State == 1 && @Operating_Mode_State == #hpModeReq then
+				if @ThreeWay_Valve_State == 1 || @DHW_Temp >= 50 then
+					#hwNextForce = 0;
+				elseif @Sterilization_State == 0 && #hwNextForce > 0 then
+					@SetForceDHW = 1;
+					#hwNextForce = -1;
+					print('DHW Next: ForceDHW sent');
+				end
+			end
+			if #hwNextForce > 0 then
+				#hwNextForce = #hwNextForce + 1;
+			elseif #hwNextForce < 0 then
+				#hwNextForce = #hwNextForce - 1;
+			end
+			if #hwNextForce > 20 || #hwNextForce < -20 then
+				print('DHW Next: timeout, restoring previous operation');
+				$hwAction = 3;
+			end
+		elseif #hwNextForce == -99 then
+			if @DHW_Target_Temp != 49 then
+				#hwNextForce = 0;
+			end
+		elseif @DHW_Target_Temp == 49 then
+			if #hwState > 0 || @ThreeWay_Valve_State == 1 then
+				@SetDHWTemp = 50;
+			elseif isset(@DHW_Temp) && #cpState == 0 && @Compressor_Freq == 0 && @Sterilization_State == 0 && #hpStateReq == @Heatpump_State && #hpModeReq == @Operating_Mode_State then
+				if @DHW_Temp >= 50 then
+					@SetDHWTemp = 50;
+					print('DHW Next: tank already at target');
+				else
+					$hwAction = 1;
+				end
+			end
+		end
+	end
+	if $hwAction == 1 then
+		#hwNextForce = 0;
+		if @DHW_Target_Temp == 49 then
+			#hwNextForce = 1;
+			@SetDHWTemp = 50;
+			print('DHW Next: request accepted');
+		end
+		gpio(35, 0);
+		#hwState = 2;
+		#hpModePrev = @Operating_Mode_State;
+		#hpStatePrev = @Heatpump_State;
+		if #hpModePrev == 0 then
+			#hpModeReq = 4;
+		elseif #hpModePrev == 1 then
+			#hpModeReq = 5;
+		else
+			#hpModeReq = 3;
+		end
+		#hpStateReq = 1;
+	elseif $hwAction == 2 || $hwAction == 3 then
+		#hpModeReq = max(0,#hpModePrev);
+		#hpModePrev = @Operating_Mode_State;
+		#hpStateReq = #hpStatePrev;
+		#hpStatePrev = 1;
+		#hwState = 0;
+		#pcStepTime = -1;
+		#taDeltaSec = 0;
+		#taDelta = 0;
+		#hwNextForce = 0;
+		if $hwAction == 3 && @DHW_Target_Temp == 49 then
+			#hwNextForce = -99;
+		end
+	end
+	if $hwPeriodic == 1 && @Defrosting_State == 0 && ?dhwEnable then
 		if %day == (#hwSterilizationDay -10) && %hour > 15 then
 			#hwSterilizationDay = #hwSterilizationDay - 10;
 		end
@@ -384,7 +462,7 @@ on timer=8 then
 	if @Heatpump_State != #hpStateReq && #hwState != 3 then
 		@SetHeatpump = #hpStateReq;
 	end
-	DHWNext();
+	DHW(0);
 	if @Operating_Mode_State == 0 || @Operating_Mode_State == 4 then
 		#hpHeatingMode = 1;
 	else
@@ -489,80 +567,5 @@ on TaShift2($wcAdjusted) then
 	end
 	if #taZ1ReqTemp != @Z1_Heat_Request_Temp then
 		@SetZ1HeatRequestTemperature = #taZ1ReqTemp;
-	end
-end
-on DHWStart then
-	#hwNextForce = 0;
-	if @DHW_Target_Temp == 49 then
-		#hwNextForce = 1;
-		@SetDHWTemp = 50;
-		print('DHW Next: request accepted');
-	end
-	gpio(35, 0);
-	#hwState = 2;
-	#hpModePrev = @Operating_Mode_State;
-	#hpStatePrev = @Heatpump_State;
-	if #hpModePrev == 0 then
-		#hpModeReq = 4;
-	elseif #hpModePrev == 1 then
-		#hpModeReq = 5;
-	else
-		#hpModeReq = 3;
-	end
-	#hpStateReq = 1;
-end
-on DHWRestore then
-	#hpModeReq = max(0,#hpModePrev);
-	#hpModePrev = @Operating_Mode_State;
-	#hpStateReq = #hpStatePrev;
-	#hpStatePrev = 1;
-	#hwState = 0;
-	#pcStepTime = -1;
-	#taDeltaSec = 0;
-	#taDelta = 0;
-	#hwNextForce = 0;
-end
-on DHWNext then
-	if @Defrosting_State == 0 && ?dhwEnable then
-		if #hwState == 2 && #hwNextForce != 0 then
-			if @DHW_Target_Temp == 49 then
-				@SetDHWTemp = 50;
-			elseif @DHW_Target_Temp == 50 && @Heatpump_State == 1 && @Operating_Mode_State == #hpModeReq then
-				if @ThreeWay_Valve_State == 1 || @DHW_Temp >= 50 then
-					#hwNextForce = 0;
-				elseif @Sterilization_State == 0 && #hwNextForce > 0 then
-					@SetForceDHW = 1;
-					#hwNextForce = -1;
-					print('DHW Next: ForceDHW sent');
-				end
-			end
-			if #hwNextForce > 0 then
-				#hwNextForce = #hwNextForce + 1;
-			elseif #hwNextForce < 0 then
-				#hwNextForce = #hwNextForce - 1;
-			end
-			if #hwNextForce > 20 || #hwNextForce < -20 then
-				print('DHW Next: timeout, restoring previous operation');
-				DHWRestore();
-				if @DHW_Target_Temp == 49 then
-					#hwNextForce = -99;
-				end
-			end
-		elseif #hwNextForce == -99 then
-			if @DHW_Target_Temp != 49 then
-				#hwNextForce = 0;
-			end
-		elseif @DHW_Target_Temp == 49 then
-			if #hwState > 0 || @ThreeWay_Valve_State == 1 then
-				@SetDHWTemp = 50;
-			elseif isset(@DHW_Temp) && #cpState == 0 && @Compressor_Freq == 0 && @Sterilization_State == 0 && #hpStateReq == @Heatpump_State && #hpModeReq == @Operating_Mode_State then
-				if @DHW_Temp >= 50 then
-					@SetDHWTemp = 50;
-					print('DHW Next: tank already at target');
-				else
-					DHWStart();
-				end
-			end
-		end
 	end
 end
