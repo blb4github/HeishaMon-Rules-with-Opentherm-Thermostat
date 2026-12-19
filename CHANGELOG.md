@@ -1,5 +1,23 @@
 # Changelog
 
+## 2612.13 — 2026-12-19 (candidate)
+
+- Fix the field-observed 14:53–15:03 heating run being stopped when electrical sterilization finished. Shared normal/timeout/inherited DHW recovery maps live OM 3/4→0, 5→1 and leaves other modes unchanged; HP request follows compressor state rather than a saved request. Timer 4 resumes normal control. Remove #hpModePrev and #hpStatePrev.
+- Simplify DHW Next to one 40-cycle timeout (~20 minutes, paused during defrost/DHW disable), target retry, and ForceDHW retry at most every two minutes while readback is OFF and target/OM/HP have been confirmed. -1 only inhibits a new marker until 50 C is restored. Preserve scheduling and sterilization conditions. No new globals, locals, rules, GPIOs or timers.
+- Host tests: 5,184 recovery combinations, 20,480 ordinary scheduling comparisons, sequential Next HEAT/COOL with delayed readback, retries, timeout, marker inhibit, pause and deadline confirmation. Source equivalence and unchanged non-DHW logic verified; target parser and device behavior (including repeated ForceDHW) remain to be tested.
+
+## 2612.12 — 2026-12-17 (candidate)
+
+- Fix inherited DHW state 3 after Rules reload (field-confirmed on 2612.11, also present in 2612.08): keep timer 1 unchanged, suppress OM/HP writes during the inherited run, and release state 3 in DHW(0) after valve return and no defrost/sterilization. Recovery independent of DHW enable; reset PID handover/overshoot state.
+- Prior OM/HP state is lost: adopt actual HP state as at startup; map 3/4→0 and 5→1, preserving other modes. Normal thermostat control resumes existing start/stop decisions. No extra variables, rules, timers, GPIOs or boot checks.
+- Host checks of simplified implementation: 576 inherited-state combinations, 12,288 ordinary DHW comparisons, unchanged timer 1 and command guards. Source variants match; on-device parser/jump-limit and physical validation pending.
+
+## 2612.11 — 2026-12-17 (candidate)
+
+- Consolidate DHWStart, DHWRestore and DHWNext plus the existing timer-5 body into one parameterized DHW rule immediately below timer 5. Timer 5 calls DHW(1) every 900 s; timer 8 calls DHW(0) every 30 s. Shared local action dispatch retains a single start and restore path. Only timer 5 updates the 15-minute tank sample; only timer 8 advances the Next timeout.
+- Preserve 2612.09/10 DHW conditions, priority, mode/state restoration, 49/50 C marker, ForceDHW, timeout inhibition, sterilis­ation and all normal control logic. 18 rules instead of 20; one local action and one parameter added; no globals, timers or GPIO added.
+- Host behavioral comparison: 60,000 single-call comparisons and five-call sequential scenario match final global state and command/log/timer order; annotated/executable equivalence checked. Actual device Rules compilation/jump-range and field validation pending.
+
 ## 2612.10 — 2026-12-17 (candidate)
 
 - Timer 4: sustained room-overshoot stop enabled from 09:00, previously 10:00; other stop/start conditions and DHW quiet-mode period unchanged.
