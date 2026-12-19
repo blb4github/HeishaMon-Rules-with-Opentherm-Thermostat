@@ -2,7 +2,7 @@
 
 These are the rules I use to control a Panasonic heat pump with an OpenTherm thermostat. They are tailored to my installation; use them as inspiration and adapt the settings and integration to your own system.
 
-## Current version: 2612.10 (2026-12-17; candidate)
+## Current version: 2612.13 (2026-12-19; candidate)
 
 See [CHANGELOG.md](CHANGELOG.md) for the changes in each published version.
 
@@ -23,20 +23,40 @@ The `.lua` extension is a filename convention: these files use the **HeishaMon r
 - OTGW firmware 6.7 or newer is required for the `RT=` command used to provide Room Temperature (OpenTherm Data-ID 24).
 - Heat-pump settings: `Heating_Mode: 1` (direct), `Cooling_Mode: 1` (direct), `Buffer_Installed: 0`, `DHW_Installed: 1`, `Pump_Flowrate_Mode: 0`, `Optional_PCB: 0`, `Z1_Sensor_Settings: 0`.
 
-## Control design objective
-
-Minimise electricity consumption while maintaining comfort and a controlled number of compressor starts. Continuous operation is useful only while the building can use the supplied heat; controlled cycling is appropriate below the minimum thermal output. See [design rationale and field observation](docs/CONTROLLED-CYCLING-DESIGN.md).
-
 ## What the rules do
 
 1. Adjust maximum pump duty for heating, cooling, DHW and idle operation.
 2. Set Quiet Mode based on compressor frequency, runtime, outside temperature, time of day and operating mode; allow an override through the buffer-tank delta setting.
-3. Schedule DHW and sterilisation runs, with additional tank-temperature triggers and restoration of the previous operating mode/state.
+3. Schedule DHW and sterilisation runs, with additional tank-temperature triggers and live-state restoration of HEAT/COOL and compressor-based HP state.
 4. Synchronise heat-pump temperatures and operating status with OpenTherm.
 5. Control heating demand using filtered `chEnable`, room-temperature difference, outside temperature and runtime conditions.
 6. Calculate weather compensation and use TaShift with room-temperature PID correction to adjust the heating target and support longer compressor runs.
 7. Control cooling using Home Assistant/OpenTherm enable and water-temperature requests.
 8. Handle the weekly clock rollover in compressor and thermostat elapsed-time calculations.
+
+### Live-state DHW recovery and simplified Next (2612.13)
+
+On 19 December, electrical sterilization overlapped with a new space-heating run at 14:53:14. At 15:02 timer 5 restored the pre-DHW HP OFF request even though the compressor was running; it stopped at 15:03:05 and the thermostat requested HP ON again. Remove both saved-state globals (`#hpModePrev`, `#hpStatePrev`), including their initialization.
+
+Normal completion, inherited-run recovery and Next timeout now use one restoration path: map actual OM 3/4 to HEAT (0), 5 to COOL (1), preserve other modes; set `#hpStateReq = #cpState > 0`, `#hwState = 0` and reset the existing PID handover/overshoot counters. Timer 4 resumes its normal heating/cooling decisions. A stopped compressor now requests HP OFF even if HP was previously ON (including circulation-only operation in cold weather). Recovery from state 3 remains independent of DHW enable.
+
+Next retains the 49/50 C marker and the existing start interlocks. Timer 8 retries OM/HP commands as before; DHW retries the target write if necessary. A single positive `#hwNextForce` counter expires after 40 active fast cycles (about 20 minutes total, paused during defrost/DHW disable). ForceDHW is sent only after target/OM/HP readback and while its own readback is OFF, at most once per four cycles (two minutes). A valve/sterilization confirmation or target reached confirms that no more force attempts are needed. A timeout with marker still 49 uses -1 to clear it without starting another extra run. This replaces the two separate positive/negative timeout phases; the repeat behavior of ForceDHW on hardware must still be verified. No changes to the normal schedule thresholds, sterilization scheduling, TaShift, PID, pump, quiet mode, timer intervals or thermostat logic. No new rules, timers, GPIOs or globals; two fewer globals.
+
+Host verification of the translated rule: 5,184 completion/recovery combinations, 20,480 ordinary scheduling comparisons against 2612.12, sequential HEAT/COOL Next, readback delay, retry spacing, timeout and marker clearing, defrost/DHW-disable pause, and confirmation at the deadline. The commented/loadable sources match; all rules other than boot, timer 1 (removed saved-state initialization) and DHW are unchanged. Device parser and field validation remain pending.
+
+### Recover DHW inherited at Rules reload (2612.12, historical)
+
+A field test on 17 December confirmed that reloading 2612.11 during an active DHW run lets the Panasonic finish but leaves `#hwState = 3` indefinitely. The same missing transition is present in 2612.08. Timer 1 is unchanged: it records state 3 if the DHW valve is active at reload. Timer 8 suppresses both OM and HP state commands while in state 3. At the 30-second DHW evaluation, once the valve returns and neither defrost nor sterilization is active, set state 0 and reset PID handover/overshoot counters. Recovery is independent of DHW enable.
+
+The previous OM and HP state cannot be recovered after a reload. Adopt actual HP on/off state as at normal startup, without a separate start/stop decision. Map Heat+DHW (4) and DHW-only (3) to Heat (0), and Cool+DHW (5) to Cool (1). Other modes are preserved. Normal thermostat control in timer 4 resumes its existing start/stop decisions; no forced ON during recovery. No added telemetry checks or initialization changes in timer 1, no new variables, rules, GPIOs or timers. An already finished run before the new Rules load is not identifiable as inherited; inspect live OM/HP state in that case.
+
+Host tests of the simplified translated DHW bodies: 576 inherited-state combinations (modes, HP state, defrost, valve, sterilization, DHW enable and invocation); 12,288 ordinary DHW comparisons against 2612.11. Timer 1 is identical to 2612.11, both command guards and annotated/loadable equivalence verified. Actual device parser/jump-limit acceptance and a reload-during-DHW field test remain pending.
+
+### Unified DHW rule (2612.11)
+
+DHW scheduling and DHW Next now share one rule, `DHW($hwPeriodic)`, immediately below timer 5. Timer 5 invokes `DHW(1)` every 900 seconds for the regular schedule, low-temperature and temperature-drop checks, sterilization, ordinary completion and the tank-temperature sample. Timer 8 invokes `DHW(0)` every 30 seconds, after normal command writes, for the 49 C marker, confirmation, ForceDHW and timeout. Only the fast path advances the confirmation counter. Separate conditional blocks select a local action (0 none, 1 start, 2 restore, 3 timeout restore); a single shared start/restore section performs it. Regular housekeeping remains after dispatch and only on the slow path. No new timer, GPIO or global; two fewer rule blocks (18 vs 20), one additional local action variable and one parameter. All 2612.09/10 thresholds, timing, interlocks and commands are retained.
+
+Host behavioral comparison of the actual old/new DHW bodies (translated for a test harness with mocked telemetry and command callbacks): 60,000 randomized single-call comparisons and a five-call sequential marker/readback/force/valve/completion scenario matched final global state, command/log order and timer calls. Annotated and loadable source match after stripping comments and whitespace. The separate branch structure avoids a single enclosing jump over the whole DHW body; actual target Rules bytecode compilation and the 255-instruction jump-range check remain pending, as does field validation. Reload initializes I as before.
 
 ### Morning stop gate and directional TaShift anti-windup (2612.10)
 
@@ -190,28 +210,6 @@ The old use of `?maxRelativeModulation` as an encoded room-temperature transport
 In this installation the Evohome/ramses room-temperature value occasionally shows short, non-physical spikes or dips. Because `?roomTemp` is used directly by TaShift and the thermostat logic, such glitches can otherwise cause a short target-temperature jump.
 
 Home Assistant therefore filters the raw living-room temperature before sending it to the OTGW with `RT=`. The current setup uses a Home Assistant `filter` sensor with a `lowpass` filter, `time_constant: 15` and `precision: 2`, and the OTGW automation rounds the filtered result to 0.1 °C before sending it. This filtering is installation-specific and is not part of the HeishaMon rules themselves.
-
-## Rules parser performance — real-device benchmark (2026-12-13)
-
-On the HeishaMon Large ESP32-S3, we compared the earlier Rules engine in **Alpha-970c06d** (Firmware A) with **Alpha-2c788e2** (Firmware B: newer [CurlyMoo/rules](https://github.com/CurlyMoo/rules) plus the compact 255-variable extension from [PR #19](https://github.com/CurlyMoo/rules/pull/19)). The same locally loaded **2612.08** Rules configuration was used on all three observed boots: **17 blocks, 152/255 variable slots, B → A → B**.
-
-The sums of the engine's logged per-block preparation plus bytecode generation times were **5,605.986 ms for A** and **419.824 / 419.526 ms for B**: about **13.36× faster (92.5% less time)**. All 17 blocks compiled without Rules compilation errors. This measures **load-time Rules processing only**, not execution speed or long-term heat-pump behaviour.
-
-Detailed method, per-block results, firmware SHAs, limitations and follow-up checks: [HeishaMon parser A/B benchmark](https://github.com/blb4github/HeishaMon/blob/test/firmware-b-curlymoo-rules/docs/RULES-PARSER-BENCHMARK-20261213.md) and [test-only firmware PR #10](https://github.com/blb4github/HeishaMon/pull/10).
-
-**Status:** firmware B remains a test build. The current published Rules branch/version listed at the top of this README is independent of the locally loaded 2612.08 benchmark configuration; do not infer that 2612.08 is the published main-branch release.
-
-### Firmware C and migration toward an official release (2026-12-13)
-
-The initial A/B comparison (17 blocks, Rules 2612.08, 152 variables) demonstrated a **13.36× reduction** in summed Rules preparation + bytecode generation time with the newer CurlyMoo engine. A subsequent **Firmware C**, using CurlyMoo's **own** compact 255-variable implementation (`Alpha-C-61f915e`), successfully booted and compiled all 17 blocks of local **2612.08b** with **157/255** slots. Its on-device time was **424.554 ms**, versus **417.938 ms** for Firmware B on the *same* 2612.08b configuration (a 1.6% single-boot difference). Runtime equivalence under all heating/DHW conditions remains to be verified.
-
-[Complete Firmware C results, checksums and roadmap](https://github.com/blb4github/HeishaMon/blob/test/firmware-c-curlymoo-native-255/docs/FIRMWARE-C-UPSTREAM-STATUS-20261213.md) · [Firmware C PR #11](https://github.com/blb4github/HeishaMon/pull/11).
-
-The [original compact 255-slot PR #19](https://github.com/CurlyMoo/rules/pull/19) was **closed without merge**, because CurlyMoo implemented the idea directly in the upstream Rules repository, preserving 4-byte bytecode instructions. The jump-overflow protection was also incorporated upstream; our [PR #20](https://github.com/CurlyMoo/rules/pull/20) is superseded. These upstream Rules changes are **not automatically part of the official HeishaMon firmware**.
-
-Importantly, [official HeishaMon PR #1027](https://github.com/heishamon/HeishaMon/pull/1027) **already merged the configurable extra GPIO functionality**, including GPIO33–37 on ESP32-S3. OpenTherm is also present. The custom `%time` extension is not used by the running Rules. Therefore the realistic route back to official HeishaMon firmware is: **integrate CurlyMoo's latest Rules engine officially → release firmware → verify our full configuration and hardware functions**. The official integration/release and the on-device regression check remain open; the experimental C build is not a production release.
-
-**Separate future improvement:** [issue #22](https://github.com/blb4github/HeishaMon-Rules-with-Opentherm-Thermostat/issues/22) proposes MQTT-triggered **parameterized Rules events** (for example `<base>/rules/call/SetSchedule`). This is **not implemented** and is **not a dependency** for returning to official firmware.
 
 ## Firmware requirements (GPIO33 and Rules variables)
 
