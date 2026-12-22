@@ -1,5 +1,11 @@
 # Changelog
 
+## 2612.14 — 2026-12-22 (candidate)
+
+- Add three global variables: #hwTemp (30-second 19/20 EMA), #hwAnticipationStartTime (confirmed one-degree-above-early-trigger crossing +180 minutes), #hwAnticipation (daytime heating preheat). Expiry +90 minutes; reset on day rollover, invalid inputs, reheating, DHW disable/start. Reuse the 13:00 schedule eligibility during the preceding hour. Preserve the raw tank readings and all DHW start, Next and recovery conditions.
+- When anticipation is active, widen the room-stop threshold by 0.3 C, without stacking with GPIO36, including HEMS Dim hysteresis. Hold PID I, retain actual P/D inputs and use a temporary minimum +2 C correction below +0.3 C room deviation. No additional timer, rule or GPIO. Existing TaShift limits remain in charge.
+- Host verification against the real Rules engine from Alpha-c0e2812: 18 blocks, 174/255 variable slots (2612.13: 168), 17,612/49,152 byte host mempool. Twelve targeted scenarios pass and 400 normal DHW scheduling comparisons preserve original globals and commands. Annotated and loadable token streams match including string literals. Device/thermal validation pending.
+
 ## 2612.13 — 2026-12-19 (candidate)
 
 - Fix the field-observed 14:53–15:03 heating run being stopped when electrical sterilization finished. Shared normal/timeout/inherited DHW recovery maps live OM 3/4→0, 5→1 and leaves other modes unchanged; HP request follows compressor state rather than a saved request. Timer 4 resumes normal control. Remove #hpModePrev and #hpStatePrev.

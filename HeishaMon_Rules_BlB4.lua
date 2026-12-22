@@ -1,5 +1,5 @@
 on System#Boot then
-	print('BLB Heishamon_rules_2612.13.lua');
+	print('BLB Heishamon_rules_2612.14.lua');
 	#chStateMin = -1;
 	#chEnableChangeTime = -1;
 	#otCHOffStartTime = -1;
@@ -7,6 +7,9 @@ on System#Boot then
 	#cpRunSec = -1;
 	#cpRunMin = -1;
 	#clEnable = -1;
+	#hwTemp = -1;
+	#hwAnticipationStartTime = -1;
+	#hwAnticipation = 0;
 	#hwComfortDay = 4;
 	#hwState = -1;
 	#hwNextForce = 0;
@@ -23,12 +26,13 @@ on System#Boot then
 	#pcStepTime = -1;
 	gpio(34, 0);
 	gpio(35, 0);
+
 	gpio(36, 0);
 	setTimer(1,10);
 end
+
 on timer=1 then
-	if isset(@Heatpump_State) && isset(@Operating_Mode_State) && isset(@Outside_Temp) && isset(@Z1_Heat_Request_Temp) && isset(@Compressor_Freq) &&
-		isset(?roomTempSet) && isset(?roomTemp) && isset(?chEnable) then
+	if isset(@Heatpump_State) && isset(@Operating_Mode_State) && isset(@Outside_Temp) && isset(@Z1_Heat_Request_Temp) && isset(@Compressor_Freq) && isset(?roomTempSet) && isset(?roomTemp) && isset(?chEnable) then
 		#Time = %day * 1440 + %hour * 60 + %minute;
 		#cpStateChangeTime = #Time;
 		#chEnableChangeTime = #Time;
@@ -50,6 +54,7 @@ on timer=1 then
 		end
 		#chEnable = ?chEnable;
 		#hwTempLast = @DHW_Temp;
+		#hwTemp = @DHW_Temp;
 		setTimer(2,10);
 		setTimer(3,25);
 		setTimer(4,30);
@@ -64,10 +69,13 @@ on timer=1 then
 		setTimer(1,5);
 	end
 end
+
 on timer=2 then
 	setTimer(2,60);
 	if floor(#Time / 1440) != %day then
 		gpio(34, 0);
+		#hwAnticipationStartTime = -1;
+		#hwAnticipation = 0;
 	end
 	#Time = %day * 1440 + %hour * 60 + %minute;
 	$cpElapsedMin = (#Time - #cpStateChangeTime + 10080) % 10080;
@@ -77,6 +85,7 @@ on timer=2 then
 		#cpRunMin = 0 - $cpElapsedMin;
 	end
 end
+
 on @Compressor_Freq then
 	if @Compressor_Freq > 10 && #cpState == 0 then
 		#cpStateChangeTime = #Time;
@@ -93,6 +102,7 @@ on @Compressor_Freq then
 		#pcStepTime = -1;
 	end
 end
+
 on @Main_Outlet_Temp then
     print('DEBUG TOP6: #Time = ', #Time);
     print('DEBUG TOP6: isset(#Time) = ', isset(#Time));
@@ -103,6 +113,7 @@ on @Main_Outlet_Temp then
         print('DEBUG TOP6: TaShift skipped');
     end
 end
+
 on timer=3 then
 	if #cpRunSec < 150 || #taDeltaSec > 0 then
 		setTimer(3,15);
@@ -111,6 +122,7 @@ on timer=3 then
 	end
 	TaShift();
 end
+
 on TaShift then
 	print('DEBUG: TaShift entered');
 	if @Defrosting_State == 1 then
@@ -155,30 +167,29 @@ on TaShift then
 		TaShift2($wcAdjusted);
 	end
 end
+
 on timer=4 then
 	setTimer(4,60);
 	if @Sterilization_State == 0 && #hwState < 2 then
 		if #hpHeatingMode == 1 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 then
 			$chOverNight = %hour > 22 || %hour < 3;
 			$chRestartAllowed = #chEnable && #chStateMin > 60 && #cpRunMin < -60 && $chOverNight != 1;
+
 			$rtStartDelta = #rtDelta;
 			if gpio(36) == 1 then
 				$rtStartDelta = #rtDelta + 0.3;
 			end
-			if #chEnable == 1 && ((($rtStartDelta < #rtUpperThreshold || %hour == 7) && #hpOutsideTemp < 11) ||
-				($rtStartDelta < 1 && #hpOutsideTemp < 2) || $rtStartDelta < 0 || ($chRestartAllowed == 1 && $rtStartDelta < 2)) &&
-				#hpStateReq != 1 then
+			if #chEnable == 1 && ((($rtStartDelta < #rtUpperThreshold || %hour == 7) && #hpOutsideTemp < 11) || ($rtStartDelta < 1 && #hpOutsideTemp < 2) || $rtStartDelta < 0 || ($chRestartAllowed == 1 && $rtStartDelta < 2)) && #hpStateReq != 1 then
 				#hpStateReq = 1;
-			elseif ((#rtHighStartTime >= 0 && (#Time - #rtHighStartTime + 10080) % 10080 >= 10 &&
- 				%hour >= 9) || #rtDelta > 1.5 || (#chEnable == 0 && #chStateMin < -30)) &&
-				(#cpRunMin > 60 || #cpState == 0 || $chOverNight) && (#hpOutsideTemp > 4 || (#chEnable == 0 && $chOverNight)) &&
-				$chRestartAllowed == 0 && #hpStateReq != 0 then
+
+			elseif ((#rtHighStartTime >= 0 && (#Time - #rtHighStartTime + 10080) % 10080 >= 10 && %hour >= 9) || #rtDelta > 1.5 || (#chEnable == 0 && #chStateMin < -30)) && (#cpRunMin > 60 || #cpState == 0 || $chOverNight) && (#hpOutsideTemp > 4 || (#chEnable == 0 && $chOverNight)) && $chRestartAllowed == 0 && #hpStateReq != 0 then
 				#hpStateReq = 0;
 				if #hpModeReq != 0 && #hpModeReq != 3 then
 					#hpModeReq = 0;
 				end
 			end
 		end
+
 		$clEnable = max(round(#clEnable),0);
 		if $clEnable == 1 then
 			#hpModeReq = 1;
@@ -192,6 +203,7 @@ on timer=4 then
 					$clOffset = -2;
 				end
 			end
+
 			$clReqTemp = max((?coolingControl + $clOffset), 12, $clReqTempMin);
 			if @Z1_Cool_Request_Temp != $clReqTemp then
 				@SetZ1CoolRequestTemperature = $clReqTemp;
@@ -202,13 +214,16 @@ on timer=4 then
 		end
 	end
 end
+
 on timer=5 then
 	setTimer(5,900);
 	DHW(1);
 end
+
 on DHW($hwPeriodic) then
 	$hwAction = 0;
-	if $hwPeriodic == 1 && @Defrosting_State == 0 && ?dhwEnable then
+	$hwScheduledAnticipation = 0;
+	if @Defrosting_State == 0 && ?dhwEnable && ($hwPeriodic == 1 || (%hour == 12 && isset(@DHW_Temp) && isset(@DHW_Target_Temp) && isset(@DHW_Heat_Delta))) then
 		$hwStartHour = 13;
 		if (%month > 3 && %month < 9) && %hour == 8 && #hpOutsideTemp > 20 then
 			$hwStartHour = 8;
@@ -219,9 +234,12 @@ on DHW($hwPeriodic) then
 		if $hwTarget == 49 then
 			$hwTarget = 50;
 		end
+		$hwScheduleEligible = (%day == #hwSterilizationDay && @DHW_Temp < 50) || (((%day == #hwComfortDay && gpio(34) != 1) || gpio(35) == 1) && @DHW_Temp < ($hwTarget - 3)) || (@DHW_Temp < ($hwTarget + @DHW_Heat_Delta));
+		$hwScheduledAnticipation = %hour == 12 && $hwStartHour == 13 && $hwScheduleEligible;
+	end
+	if $hwPeriodic == 1 && @Defrosting_State == 0 && ?dhwEnable then
 		$hwDeepLow = @DHW_Temp <= ($hwTarget + @DHW_Heat_Delta - 10);
 		$hwLowOrDrop = @DHW_Temp <= ($hwTarget + @DHW_Heat_Delta - 5) || @DHW_Temp < (#hwTempLast - 5);
-		$hwScheduleEligible = (%day == #hwSterilizationDay && @DHW_Temp < 50) || (((%day == #hwComfortDay && gpio(34) != 1) || gpio(35) == 1) && @DHW_Temp < ($hwTarget - 3)) || (@DHW_Temp < ($hwTarget + @DHW_Heat_Delta));
 		if #hwState < 1 && @ThreeWay_Valve_State == 0 && (($hwDeepLow) || (%hour >= 9 && ($hwLowOrDrop)) || (%hour == $hwStartHour && ($hwScheduleEligible))) then
 			$hwAction = 1;
 		elseif #hwState > 0 && #hwState < 3 then
@@ -246,8 +264,7 @@ on DHW($hwPeriodic) then
 				print('DHW Next: timeout');
 				$hwAction = 3;
 			else
-				if @DHW_Target_Temp == 50 && @Heatpump_State == 1 && @Operating_Mode_State == #hpModeReq &&
-					@Force_DHW_State == 0 && #hwNextForce % 4 == 1 then
+				if @DHW_Target_Temp == 50 && @Heatpump_State == 1 && @Operating_Mode_State == #hpModeReq && @Force_DHW_State == 0 && #hwNextForce % 4 == 1 then
 					@SetForceDHW = 1;
 					print('DHW Next: ForceDHW sent');
 				end
@@ -272,11 +289,12 @@ on DHW($hwPeriodic) then
 			end
 		end
 	end
-	if $hwPeriodic == 0 && #hwState == 3 && @ThreeWay_Valve_State == 0 &&
-		@Defrosting_State == 0 && @Sterilization_State == 0 then
+	if $hwPeriodic == 0 && #hwState == 3 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 && @Sterilization_State == 0 then
 		$hwAction = 2;
 	end
 	if $hwAction == 1 then
+		#hwAnticipationStartTime = -1;
+		#hwAnticipation = 0;
 		#hwNextForce = 0;
 		if @DHW_Target_Temp == 49 then
 			#hwNextForce = 1;
@@ -311,12 +329,17 @@ on DHW($hwPeriodic) then
 		end
 	end
 	if $hwPeriodic == 1 && @Defrosting_State == 0 && ?dhwEnable then
-		if %day == (#hwSterilizationDay -10) && %hour > 15 then
+		if %day == (#hwSterilizationDay - 10) && %hour > 15 then
 			#hwSterilizationDay = #hwSterilizationDay - 10;
 		end
 		#hwTempLast = @DHW_Temp;
 	end
+	#hwAnticipation = 0;
+	if #hwState < 1 && @ThreeWay_Valve_State == 0 && @Sterilization_State == 0 && @Defrosting_State == 0 && ?dhwEnable && @Operating_Mode_State == 0 && #hpModeReq == 0 && #chEnable == 1 && #rtSetpoint >= 17 && %hour >= 7 && %hour <= 22 && isset(@DHW_Temp) && isset(@DHW_Target_Temp) && isset(@DHW_Heat_Delta) && @DHW_Temp > 0 then
+		#hwAnticipation = $hwScheduledAnticipation || (#hwAnticipationStartTime >= 0 && #Time >= #hwAnticipationStartTime && #Time < #hwAnticipationStartTime + 90);
+	end
 end
+
 on timer=6 then
 	setTimer(6, 60);
 	$puLimitCheck = 0;
@@ -351,10 +374,12 @@ on timer=6 then
 		end
 	end
 	$puMaxDuty = max($puMaxDuty, 82);
+
 	if @Max_Pump_Duty != $puMaxDuty && ($puLimitCheck == 0 || @Pump_Duty >= min(@Max_Pump_Duty, $puMaxDuty)) then
     		@SetMaxPumpDuty = $puMaxDuty;
 	end
 end
+
 on timer=7 then
 	setTimer(7,120);
 	#cpFreqTarget = min(max(ceil(24 + (6 - #hpOutsideTemp) * 30 / 9), 24), 54);
@@ -379,6 +404,7 @@ on timer=7 then
 		@SetQuietMode = #qmReq + $qmDHWOffset;
 	end
 end
+
 on timer=8 then
 	setTimer(8,30);
 	?outletTemp = round(@Main_Outlet_Temp);
@@ -390,8 +416,28 @@ on timer=8 then
 	#rtSetpoint = min(max(?roomTempSet, 10), 22);
 	#rtTemp = ?roomTemp;
 	#rtDelta = #rtTemp - #rtSetpoint;
+	if isset(@DHW_Temp) && @DHW_Temp > 0 && isset(@DHW_Target_Temp) && isset(@DHW_Heat_Delta) then
+		$hwTempPrev = #hwTemp;
+		if isset(#hwTemp) && #hwTemp > 0 then
+			#hwTemp = (#hwTemp * 19 + @DHW_Temp) / 20;
+		else
+			#hwTemp = @DHW_Temp;
+		end
+		$hwTrigger = @DHW_Target_Temp + @DHW_Heat_Delta - 5;
+		if @DHW_Target_Temp == 49 then
+			$hwTrigger = $hwTrigger + 1;
+		end
+		if #hwState >= 1 || @ThreeWay_Valve_State != 0 || @Sterilization_State != 0 || ?dhwEnable == 0 || #hwTemp > $hwTrigger + 1.8 || (#hwAnticipationStartTime >= 0 && #Time >= #hwAnticipationStartTime + 90) then
+			#hwAnticipationStartTime = -1;
+		elseif #hwAnticipationStartTime < 0 && %hour >= 5 && %hour < 19 && isset($hwTempPrev) && $hwTempPrev > $hwTrigger + 1.2 && #hwTemp <= $hwTrigger + 1.2 && @DHW_Temp == $hwTrigger + 1 then
+			#hwAnticipationStartTime = #Time + 180;
+		end
+	else
+		#hwTemp = -1;
+		#hwAnticipationStartTime = -1;
+	end
 	$rtStopThreshold = #rtUpperThreshold;
-	if gpio(36) == 1 then
+	if gpio(36) == 1 || #hwAnticipation == 1 then
 		$rtStopThreshold = #rtUpperThreshold + 0.3;
 	end
 	if #rtDelta > $rtStopThreshold then
@@ -403,7 +449,7 @@ on timer=8 then
 	end
 	if gpio(33) == 1 then
 		#otCHOffStartTime = -1;
-		if (#rtDelta < 0 && #chEnable == 0) || (#rtDelta > #rtUpperThreshold && #chEnable == 1) then
+		if (#rtDelta < 0 && #chEnable == 0) || (#rtDelta > #rtUpperThreshold + 0.3 * #hwAnticipation && #chEnable == 1) then
 			#chEnable = 1 - #chEnable;
 			#chEnableChangeTime = #Time;
 		end
@@ -456,7 +502,7 @@ on timer=8 then
 		?dhwState = 0;
 		?coolingState = 0;
 	end
-	#hpOutsideTemp = (#hpOutsideTemp * 59 + @Outside_Temp)/60;
+	#hpOutsideTemp = (#hpOutsideTemp * 59 + @Outside_Temp) / 60;
 	if @Operating_Mode_State != #hpModeReq && #hwState != 3 then
 		@SetOperationMode = #hpModeReq;
 	end
@@ -470,6 +516,7 @@ on timer=8 then
 		#hpHeatingMode = 0;
 	end
 end
+
 on timer=9 then
 	setTimer(9,300);
 	$pcKp = 1.6;
@@ -491,53 +538,56 @@ on timer=9 then
 		if isset(?roomTempSet) && isset(#rtSetpoint) && ?roomTempSet > 0 then
 			$pcError = #rtSetpoint - #rtTemp;
 			$pcP = $pcKp * $pcError;
-			if #cpState > 0 && #hpHeatingMode == 1 && #hwState < 2 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 && #rtSetpoint >= 17 then
+			if #cpState > 0 && #hpHeatingMode == 1 && #hwState < 2 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 && #rtSetpoint >= 17 && #hwAnticipation == 0 then
 				$pcIntegralNext = min(max(#pcIntegral + $pcKi * $pcError, $pcIMin), $pcIMax);
 				$pcCandidate = $pcP + $pcIntegralNext + $pcD;
-				$pcDownBlocked = $pcError < 0 && @Compressor_Freq > 0 && @Compressor_Freq < 21 && @Z2_Heat_Request_Temp <= 25 &&
-					#wcTarget + min(max(@Z2_Heat_Request_Temp - 20, -5), 5) + round(min(max($pcCandidate, $pcMin), $pcMax)) < @Z1_Heat_Request_Temp &&
-					@Main_Outlet_Temp > @Z1_Heat_Request_Temp - 1 + 1.8;
+				$pcDownBlocked = $pcError < 0 && @Compressor_Freq > 0 && @Compressor_Freq < 21 && @Z2_Heat_Request_Temp <= 25 && #wcTarget + min(max(@Z2_Heat_Request_Temp - 20, -5), 5) + round(min(max($pcCandidate, $pcMin), $pcMax)) < @Z1_Heat_Request_Temp && @Main_Outlet_Temp > @Z1_Heat_Request_Temp - 1 + 1.8;
 				if ($pcCandidate <= $pcMax || $pcError <= 0) && ($pcCandidate >= $pcMin || $pcError >= 0) && $pcDownBlocked != 1 then
 					#pcIntegral = $pcIntegralNext;
 				end
 			end
 			$pcOutput = $pcP + #pcIntegral + $pcD;
 			#pcCorrection = round(min(max($pcOutput, $pcMin), $pcMax));
+			if #hwAnticipation == 1 && #rtDelta < 0.3 && #hwState < 1 && #hpModeReq == 0 && @Operating_Mode_State == 0 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 && #chEnable == 1 then
+				#pcCorrection = max(#pcCorrection, 2);
+			end
 		end
 	else
 		#pcRtPrev = -1;
 		#pcRtTrend = 0;
 	end
 end
+
 on timer=10 then
 	setTimer(10,1800);
 	$wcTargetLow = @Z1_Heat_Curve_Target_Low_Temp;
 	$wcTargetHigh = 36;
 	$wcOutsideHigh = @Z1_Heat_Curve_Outside_High_Temp;
 	$wcOutsideLow = @Z1_Heat_Curve_Outside_Low_Temp;
+
 	#wcTarget = min(max(ceil($wcTargetLow + ($wcOutsideHigh - #hpOutsideTemp) * ($wcTargetHigh - $wcTargetLow) / ($wcOutsideHigh - $wcOutsideLow)), $wcTargetLow), $wcTargetHigh);
 end
+
 on timer=11 then
 	#cpRunSec = #cpRunSec + 5;
 	if #cpRunSec < 1100 then
 		setTimer(11,5);
 	end
 end
+
 on timer=12 then
 	if #taDeltaSec < 200 && #taDelta >= 2 then
 		#taDeltaSec = #taDeltaSec + 10;
 		setTimer(12, 10);
 	end
 end
+
 on TaShift2($wcAdjusted) then
 	if #cpState > 0 && @Defrosting_State == 0 && @Z2_Heat_Request_Temp <= 25 then
 		if #pcStepTime >= 0 then
 			#taZ1ReqTemp = @Z1_Heat_Request_Temp;
 		end
-		if (#hpOutsideTemp <= 7 || #cpRunSec >= 130 || #cpRunSec == -1) && ((#pcStepTime < 0 &&
-				(#cpRunMin >= 15 || (#cpRunMin >= 2 && @Compressor_Freq <= #cpFreqTarget))) || (#pcStepTime >= 0 &&
-				((#Time - #pcStepTime + 10080) % 10080 >= 15 || ((#Time - #pcStepTime + 10080) % 10080 >= 10 &&
-				@Compressor_Freq <= #cpFreqTarget)))) then
+		if (#hpOutsideTemp <= 7 || #cpRunSec >= 130 || #cpRunSec == -1) && ((#pcStepTime < 0 && (#cpRunMin >= 15 || (#cpRunMin >= 2 && @Compressor_Freq <= #cpFreqTarget))) || (#pcStepTime >= 0 && ((#Time - #pcStepTime + 10080) % 10080 >= 15 || ((#Time - #pcStepTime + 10080) % 10080 >= 10 && @Compressor_Freq <= #cpFreqTarget)))) then
 			if $wcAdjusted + #pcCorrection > @Z1_Heat_Request_Temp then
 				#taZ1ReqTemp = min(@Z1_Heat_Request_Temp + 1, $wcAdjusted + #pcCorrection);
 			elseif $wcAdjusted + #pcCorrection < @Z1_Heat_Request_Temp then

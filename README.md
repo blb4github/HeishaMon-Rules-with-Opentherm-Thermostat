@@ -2,7 +2,7 @@
 
 These are the rules I use to control a Panasonic heat pump with an OpenTherm thermostat. They are tailored to my installation; use them as inspiration and adapt the settings and integration to your own system.
 
-## Current version: 2612.13 (2026-12-19; candidate)
+## Current version: 2612.14 (2026-12-22; candidate)
 
 See [CHANGELOG.md](CHANGELOG.md) for the changes in each published version.
 
@@ -33,6 +33,14 @@ The `.lua` extension is a filename convention: these files use the **HeishaMon r
 6. Calculate weather compensation and use TaShift with room-temperature PID correction to adjust the heating target and support longer compressor runs.
 7. Control cooling using Home Assistant/OpenTherm enable and water-temperature requests.
 8. Handle the weekly clock rollover in compressor and thermostat elapsed-time calculations.
+
+### DHW anticipation (2612.14)
+
+During daytime space-heating demand, anticipate the regular 13:00 DHW check from 12:00 if the existing schedule would already qualify. For an earlier temperature-triggered DHW run, `#hwTemp` filters the tank sensor every 30 seconds (19/20 previous + 1/20 current). With the normal 50 C target and -8 C delta, 37 C is the early trigger; a confirmed falling crossing near 38 C (filtered value <= 38.2 C, current sensor 38 C) schedules `#hwAnticipationStartTime` three hours later. The nominal four-hour-per-degree cooling rate is an installation-specific assumption.
+
+The predicted window lasts at most 90 minutes and is cleared by reheating, expiry, an actual DHW start, invalid tank inputs, disabled DHW or day rollover. At noon the existing 13:00 schedule eligibility is evaluated without changing the start conditions. No new timers, rules or GPIOs; the existing 15-minute DHW scheduling remains authoritative.
+
+When `#hwAnticipation = 1`, widen the permitted room overshoot by 0.3 C (not cumulative with GPIO36), also for HEMS Dim hysteresis. Below +0.3 C room deviation, request at least +2 C PID correction; normal TaShift step limits and safety margins still apply. Hold the I component throughout anticipation, while P and D continue to use actual room temperature and the unchanged room setpoint. Anticipation does not directly request HP ON, alter the DHW target or override cooling, defrost or night setback. The correction returns to normal on the next PID evaluation (within five minutes).
 
 ### Live-state DHW recovery and simplified Next (2612.13)
 
