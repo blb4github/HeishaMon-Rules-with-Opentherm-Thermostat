@@ -1,5 +1,14 @@
 # Changelog
 
+## 2612.15 — 2026-12-23 (candidate)
+
+- Replace DHW EMA with immediate downward integer tracking and 1 C upward hysteresis outside DHW, using max(min(#hwTemp, @DHW_Temp), @DHW_Temp - 1); follow live readings during active DHW/sterilization. Assume valid live DHW readings after initialization (no separate non-positive check). Use #hwTemp consistently for all DHW temperature decisions, #hwTempLast, pump duty and OT publication; no rounding required. The early prediction now detects the first observed integer crossing to one degree above the trigger. Sensor jitter at 46/47 C on 23 December motivated this change; large erroneous low readings recover to within 1 C of the next valid measurement; a decision can still occur during a low glitch.
+- Schedule anticipation remains eligible at 12:00–13:59 until actual DHW initiation, loss of eligibility or ordinary heating guards; the 90-minute predicted window and existing 15-minute actual start cadence remain. Preserve PID gains, I-HOLD, TaShift, normal scheduling and sterilization.
+- Confine isset() to timer 1 (original eight representative inputs; assume the remaining inputs are ready); initialize existing #Time to -1, use #Time >=0 for the outlet event, remove old TOP6 diagnostics, retain numeric PID validity checks.
+- Refactor DHW around shared schedule calculations and start/finish flags. HEAT/COOL-only mode mapping replaces DHW-only fallback; HP request follows compressor state. Retry ForceDHW every 30 seconds when target/OM/HP and ForceDHW readback allow it; retain 40-cycle timeout and failed-marker inhibition. Merge identical completion tests. Remove timer-2 day reset: HA owns ComfortSkip after boot, and the early prediction expires before midnight. No new globals, timers, rules, GPIOs or FW changes.
+- Host validation with Alpha-c0e2812 Rules engine: 18 blocks, 170/255 slots, 16,500/49,152 host bytes (previous candidate 17,176). 360 isolated normal-schedule comparisons against the previous .15 candidate agree; 19 isolated DHW scenarios and six full-rule filter/rollover scenarios pass. Commented/loadable executable tokens match. Device and thermal validation pending.
+
+
 ## 2612.14 — 2026-12-22 (candidate)
 
 - Add three global variables: #hwTemp (30-second 19/20 EMA), #hwAnticipationStartTime (confirmed one-degree-above-early-trigger crossing +180 minutes), #hwAnticipation (daytime heating preheat). Expiry +90 minutes; reset on day rollover, invalid inputs, reheating, DHW disable/start. Reuse the 13:00 schedule eligibility during the preceding hour. Preserve the raw tank readings and all DHW start, Next and recovery conditions.

@@ -2,7 +2,7 @@
 
 These are the rules I use to control a Panasonic heat pump with an OpenTherm thermostat. They are tailored to my installation; use them as inspiration and adapt the settings and integration to your own system.
 
-## Current version: 2612.14 (2026-12-22; candidate)
+## Current version: 2612.15 (2026-12-23; candidate)
 
 See [CHANGELOG.md](CHANGELOG.md) for the changes in each published version.
 
@@ -34,15 +34,23 @@ The `.lua` extension is a filename convention: these files use the **HeishaMon r
 7. Control cooling using Home Assistant/OpenTherm enable and water-temperature requests.
 8. Handle the weekly clock rollover in compressor and thermostat elapsed-time calculations.
 
-### DHW anticipation (2612.14)
+### DHW temperature and anticipation (2612.14–2612.15)
 
-During daytime space-heating demand, anticipate the regular 13:00 DHW check from 12:00 if the existing schedule would already qualify. For an earlier temperature-triggered DHW run, `#hwTemp` filters the tank sensor every 30 seconds (19/20 previous + 1/20 current). With the normal 50 C target and -8 C delta, 37 C is the early trigger; a confirmed falling crossing near 38 C (filtered value <= 38.2 C, current sensor 38 C) schedules `#hwAnticipationStartTime` three hours later. The nominal four-hour-per-degree cooling rate is an installation-specific assumption.
+During daytime space-heating demand, anticipate the regular 13:00 DHW check from 12:00 whenever the schedule qualifies. In 2612.15 the schedule remains eligible during the 13:00 hour until DHW starts, eligibility disappears or the hour ends; ordinary DHW starts still occur at the existing 15-minute checks. This resolves the premature handover on 23 December (13:00 anticipation ended, 13:10 DHW began).
 
-The predicted window lasts at most 90 minutes and is cleared by reheating, expiry, an actual DHW start, invalid tank inputs, disabled DHW or day rollover. At noon the existing 13:00 schedule eligibility is evaluated without changing the start conditions. No new timers, rules or GPIOs; the existing 15-minute DHW scheduling remains authoritative.
+`#hwTemp` is initialized from the live tank measurement in timer 1. Every 30 seconds it follows `max(min(#hwTemp, @DHW_Temp), @DHW_Temp - 1)` outside DHW, and follows the actual measurement during active DHW or sterilization. After the representative-input check in timer 1, all live inputs are assumed valid, including tank temperature; non-positive readings are not separately rejected. All DHW temperature decisions, the periodic `#hwTempLast` sample, DHW pump-duty adjustment and OpenTherm DHW temperature use the resulting integer value, without rounding. A 47→46→47 C sensor transition therefore retains 46 C. A larger upward change is followed with at most 1 C lag: after a bad 35 C reading followed by 47 C the tracked value recovers to 46 C on the next sample. A transient low reading can still trigger a decision before it recovers. The filter can act on the first *30-second sample*, not necessarily the first telemetry update. During DHW the shared value may lag the reported sensor by up to one normal sampling interval.
+
+With the normal 50 C target and -8 C delta, 37 C is the early trigger. A first observed downward crossing to 38 C schedules `#hwAnticipationStartTime` three hours later. The predicted window lasts at most 90 minutes and is cleared by actual DHW start, expiry, disabled DHW or the tank being above the one-degree-above-trigger threshold. The nominal four-hour-per-degree cooling rate is installation-specific. The latest prediction expires before midnight (18:59 + 180 + 90 minutes = 23:29), so timer 2 no longer resets the prediction. No new timers, rules, globals or GPIOs.
 
 When `#hwAnticipation = 1`, widen the permitted room overshoot by 0.3 C (not cumulative with GPIO36), also for HEMS Dim hysteresis. Below +0.3 C room deviation, request at least +2 C PID correction; normal TaShift step limits and safety margins still apply. Hold the I component throughout anticipation, while P and D continue to use actual room temperature and the unchanged room setpoint. Anticipation does not directly request HP ON, alter the DHW target or override cooling, defrost or night setback. The correction returns to normal on the next PID evaluation (within five minutes).
 
-### Live-state DHW recovery and simplified Next (2612.13)
+### DHW rule cleanup (2612.15)
+
+The existing parameterized DHW rule shares schedule calculations, one start path and one finish path, using local start/finish flags. Normal scheduling and sterilization still run every 15 minutes; Next and inherited recovery run every 30 seconds. Under this installation's HEAT/COOL operating model, start maps COOL to COOL+DHW (5) and otherwise selects HEAT+DHW (4); finish maps COOL/COOL+DHW to COOL (1) and otherwise selects HEAT (0). The previous DHW-only fallback is intentionally removed. HP request still follows the live compressor state. ForceDHW is retried on the next 30-second fast loop if target, OM and HP are confirmed and ForceDHW readback is OFF. The existing 40-active-cycle timeout, confirmation and marker inhibition remain. No additional globals, timers, rules or firmware changes.
+
+GPIO34 (ComfortSkip) is still initialized OFF at boot but is now maintained by HA, without a timer-2 midnight reset. It is only consulted on the comfort day; if HA is unavailable and the last skip remains set, the next weekly comfort check may also be skipped. GPIO35 is still consumed on a DHW request.
+
+### Live-state DHW recovery and simplified Next (2612.13; historical)
 
 On 19 December, electrical sterilization overlapped with a new space-heating run at 14:53:14. At 15:02 timer 5 restored the pre-DHW HP OFF request even though the compressor was running; it stopped at 15:03:05 and the thermostat requested HP ON again. Remove both saved-state globals (`#hpModePrev`, `#hpStatePrev`), including their initialization.
 
@@ -130,7 +138,7 @@ Version 2611.07 addresses the initialization race:
 - If any checked value is unavailable, it logs `timer=1: waiting for HP / OT values` and retries after **five seconds**. It does not start the dependent periodic timers.
 - After successful initialization, it schedules timers 2–10 in their **existing order and original normal-boot cadence**. The application logic, TaShift and PI controller are unchanged.
 
-The guard is deliberately limited to those eight values; it is not a blanket readiness test for every heat-pump register. See [2611.07 startup notes](docs/STARTUP-2611-07.md) and [CHANGELOG.md](CHANGELOG.md).
+The guard is deliberately limited to those eight representative values; once they are available, the remaining inputs (including DHW inputs) are assumed ready. From 2612.15, all `isset()` checks are confined to timer 1. This is a representative-input check, not a blanket test for every register. See [2611.07 startup notes](docs/STARTUP-2611-07.md) and [CHANGELOG.md](CHANGELOG.md).
 
 ### PI correction and readability updates (2611.08–2611.10)
 
@@ -200,7 +208,7 @@ Field validation: check the compressor-off target with inlet above and at/below 
 
 ### DHW comfort overrides (2612.01)
 
-Configure unused GPIO34 and GPIO35 as outputs (no physical load). GPIO33 is unchanged. GPIO34=1 suppresses only the default Wednesday comfort check; GPIO35=1 enables the same comfort check on any day, overriding Skip. The normal temperature, start-hour, defrost and DHW-enable conditions still apply. Regular DHW and sterilization conditions are independent. Both pins are cleared at Rules boot; timer 2 clears GPIO34 on a day change, and timer 5 clears GPIO35 when it requests a DHW run. Extra is consumed on request, not confirmed completion; externally initiated DHW is not covered by this reset. HA commands must be non-retained. Send Skip immediately after midnight and reapply after the first timer-2 day rollover (e.g. 00:02), as the rollover can clear an earlier command. A late skip may allow one comfort run; without HA the default is weekly. Verify GPIO status feedback, boot defaults and bytecode acceptance on the target firmware before deployment. No firmware change or new timer/global variable is intended.
+Configure unused GPIO34 and GPIO35 as outputs (no physical load). GPIO33 is unchanged. GPIO34=1 suppresses only the default Wednesday comfort check; GPIO35=1 enables the same comfort check on any day, overriding Skip. The normal temperature, start-hour, defrost and DHW-enable conditions still apply. Regular DHW and sterilization conditions are independent. Both pins are cleared at Rules boot. From 2612.15, HA owns GPIO34 after boot (no timer-2 day reset); the shared DHW rule clears GPIO35 when it requests a DHW run. Extra is consumed on request, not confirmed completion; externally initiated DHW is not covered by this reset. HA commands must be non-retained. Set Skip on the comfort day before the schedule check, or clear it from HA outside that day. A late skip may allow one comfort run; if HA is unavailable an earlier skip may persist until HA resets it or rules restart. Verify GPIO status feedback, boot defaults and bytecode acceptance on the target firmware before deployment. No firmware change or new timer/global variable is intended.
 
 ## OpenTherm room values
 
@@ -242,7 +250,7 @@ The 2610.08 Dim behaviour supersedes the simpler GPIO33 heat-demand block from 2
 
 ## Startup protection (2610.07 and 2611.07)
 
-The `on @Main_Outlet_Temp` handler now calls `TaShift()` only when `isset(#Time)` is true. Timer 1 initialises `#Time` and adopts the current heat-pump state, including `#cpState = 2` if the compressor is already running at startup. This prevents the outlet-temperature event from calling TaShift before timer 1 has initialised the rules' state.
+The `on @Main_Outlet_Temp` handler originally called `TaShift()` only when `isset(#Time)` was true. Since 2612.15, boot initializes `#Time = -1` and the event checks `#Time >= 0` instead; old TOP6 debug logging is removed. Timer 1 initialises `#Time` and adopts the current heat-pump state, including `#cpState = 2` if the compressor is already running at startup. This prevents the outlet-temperature event from calling TaShift before timer 1 has initialised the rules' state.
 
 This is **an initialisation-order guard**, not a three-minute ban on lowering the heating target. As of 2611.07, `timer=1` also gates the startup of periodic timers 2–10 on eight checked input values. Event-driven Rules, including the `@Compressor_Freq` handler, are not themselves delayed by this timer gate; boot logs should still be reviewed after firmware upgrades.
 

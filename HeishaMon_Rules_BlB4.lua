@@ -1,5 +1,6 @@
 on System#Boot then
-	print('BLB Heishamon_rules_2612.14.lua');
+	print('BLB Heishamon_rules_2612.15.lua');
+	#Time = -1;
 	#chStateMin = -1;
 	#chEnableChangeTime = -1;
 	#otCHOffStartTime = -1;
@@ -26,7 +27,6 @@ on System#Boot then
 	#pcStepTime = -1;
 	gpio(34, 0);
 	gpio(35, 0);
-
 	gpio(36, 0);
 	setTimer(1,10);
 end
@@ -53,8 +53,8 @@ on timer=1 then
 			#hwState = 3;
 		end
 		#chEnable = ?chEnable;
-		#hwTempLast = @DHW_Temp;
 		#hwTemp = @DHW_Temp;
+		#hwTempLast = #hwTemp;
 		setTimer(2,10);
 		setTimer(3,25);
 		setTimer(4,30);
@@ -72,11 +72,6 @@ end
 
 on timer=2 then
 	setTimer(2,60);
-	if floor(#Time / 1440) != %day then
-		gpio(34, 0);
-		#hwAnticipationStartTime = -1;
-		#hwAnticipation = 0;
-	end
 	#Time = %day * 1440 + %hour * 60 + %minute;
 	$cpElapsedMin = (#Time - #cpStateChangeTime + 10080) % 10080;
 	if @Compressor_Freq > 10 then
@@ -104,14 +99,9 @@ on @Compressor_Freq then
 end
 
 on @Main_Outlet_Temp then
-    print('DEBUG TOP6: #Time = ', #Time);
-    print('DEBUG TOP6: isset(#Time) = ', isset(#Time));
-    if isset(#Time) then
-        print('DEBUG TOP6: calling TaShift');
-        TaShift();
-    else
-        print('DEBUG TOP6: TaShift skipped');
-    end
+	if #Time >= 0 then
+		TaShift();
+	end
 end
 
 on timer=3 then
@@ -221,80 +211,80 @@ on timer=5 then
 end
 
 on DHW($hwPeriodic) then
-	$hwAction = 0;
-	$hwScheduledAnticipation = 0;
-	if @Defrosting_State == 0 && ?dhwEnable && ($hwPeriodic == 1 || (%hour == 12 && isset(@DHW_Temp) && isset(@DHW_Target_Temp) && isset(@DHW_Heat_Delta))) then
-		$hwStartHour = 13;
-		if (%month > 3 && %month < 9) && %hour == 8 && #hpOutsideTemp > 20 then
-			$hwStartHour = 8;
-		elseif #hpOutsideTemp < 4 then
-			$hwStartHour = 0;
-		end
-		$hwTarget = @DHW_Target_Temp;
-		if $hwTarget == 49 then
-			$hwTarget = 50;
-		end
-		$hwScheduleEligible = (%day == #hwSterilizationDay && @DHW_Temp < 50) || (((%day == #hwComfortDay && gpio(34) != 1) || gpio(35) == 1) && @DHW_Temp < ($hwTarget - 3)) || (@DHW_Temp < ($hwTarget + @DHW_Heat_Delta));
-		$hwScheduledAnticipation = %hour == 12 && $hwStartHour == 13 && $hwScheduleEligible;
+	$hwStart = 0;
+	$hwFinish = 0;
+	$hwTarget = @DHW_Target_Temp;
+	if $hwTarget == 49 then
+		$hwTarget = 50;
 	end
-	if $hwPeriodic == 1 && @Defrosting_State == 0 && ?dhwEnable then
-		$hwDeepLow = @DHW_Temp <= ($hwTarget + @DHW_Heat_Delta - 10);
-		$hwLowOrDrop = @DHW_Temp <= ($hwTarget + @DHW_Heat_Delta - 5) || @DHW_Temp < (#hwTempLast - 5);
-		if #hwState < 1 && @ThreeWay_Valve_State == 0 && (($hwDeepLow) || (%hour >= 9 && ($hwLowOrDrop)) || (%hour == $hwStartHour && ($hwScheduleEligible))) then
-			$hwAction = 1;
-		elseif #hwState > 0 && #hwState < 3 then
-			if %day > (#hwSterilizationDay - 2) && @ThreeWay_Valve_State == 1 && #cpState > 0 && @Sterilization_State != 1 then
-				@SetForceSterilization = 1;
-				#hwSterilizationDay = #hwSterilizationDay + 10;
-			elseif #hwNextForce == 0 && @DHW_Target_Temp != 49 && @ThreeWay_Valve_State == 0 && @DHW_Temp >= @DHW_Target_Temp && @Defrosting_State == 0 && @Sterilization_State == 1 then
-				#hwState = 1;
-			elseif #hwNextForce == 0 && @DHW_Target_Temp != 49 && @ThreeWay_Valve_State == 0 && @DHW_Temp >= @DHW_Target_Temp && @Defrosting_State == 0 && @Sterilization_State == 0 then
-				$hwAction = 2;
-			end
-		end
+	$hwStartHour = 13;
+	if (%month > 3 && %month < 9) && %hour == 8 && #hpOutsideTemp > 20 then
+		$hwStartHour = 8;
+	elseif #hpOutsideTemp < 4 then
+		$hwStartHour = 0;
 	end
-	if $hwPeriodic == 0 && @Defrosting_State == 0 && ?dhwEnable then
-		if #hwState == 2 && #hwNextForce > 0 then
-			if @DHW_Target_Temp == 49 then
-				@SetDHWTemp = 50;
-			end
-			if @ThreeWay_Valve_State == 1 || @Sterilization_State == 1 || (@DHW_Target_Temp == 50 && @DHW_Temp >= 50) then
-				#hwNextForce = 0;
-			elseif #hwNextForce >= 40 then
-				print('DHW Next: timeout');
-				$hwAction = 3;
-			else
-				if @DHW_Target_Temp == 50 && @Heatpump_State == 1 && @Operating_Mode_State == #hpModeReq && @Force_DHW_State == 0 && #hwNextForce % 4 == 1 then
-					@SetForceDHW = 1;
-					print('DHW Next: ForceDHW sent');
+	$hwScheduleEligible = (%day == #hwSterilizationDay && #hwTemp < 50) || (((%day == #hwComfortDay && gpio(34) != 1) || gpio(35) == 1) && #hwTemp < ($hwTarget - 3)) || (#hwTemp < ($hwTarget + @DHW_Heat_Delta));
+	if @Defrosting_State == 0 then
+		if ?dhwEnable then
+			if $hwPeriodic == 1 then
+				$hwDeepLow = #hwTemp <= ($hwTarget + @DHW_Heat_Delta - 10);
+				$hwLowOrDrop = #hwTemp <= ($hwTarget + @DHW_Heat_Delta - 5) || #hwTemp < (#hwTempLast - 5);
+				if #hwState < 1 && @ThreeWay_Valve_State == 0 && ($hwDeepLow || (%hour >= 9 && $hwLowOrDrop) || (%hour == $hwStartHour && $hwScheduleEligible)) then
+					$hwStart = 1;
+				elseif #hwState > 0 && #hwState < 3 then
+					if %day > (#hwSterilizationDay - 2) && @ThreeWay_Valve_State == 1 && #cpState > 0 && @Sterilization_State != 1 then
+						@SetForceSterilization = 1;
+						#hwSterilizationDay = #hwSterilizationDay + 10;
+					elseif #hwNextForce == 0 && @DHW_Target_Temp != 49 && @ThreeWay_Valve_State == 0 && #hwTemp >= @DHW_Target_Temp then
+						if @Sterilization_State == 1 then
+							#hwState = 1;
+						else
+							$hwFinish = 1;
+						end
+					end
 				end
-				#hwNextForce = #hwNextForce + 1;
-			end
-		elseif #hwNextForce == -1 then
-			if @DHW_Target_Temp == 49 then
-				@SetDHWTemp = 50;
-			else
-				#hwNextForce = 0;
-			end
-		elseif @DHW_Target_Temp == 49 then
-			if #hwState > 0 || @ThreeWay_Valve_State == 1 then
-				@SetDHWTemp = 50;
-			elseif isset(@DHW_Temp) && #cpState == 0 && @Compressor_Freq == 0 && @Sterilization_State == 0 && #hpStateReq == @Heatpump_State && #hpModeReq == @Operating_Mode_State then
-				if @DHW_Temp >= 50 then
+				if %day == (#hwSterilizationDay - 10) && %hour > 15 then
+					#hwSterilizationDay = #hwSterilizationDay - 10;
+				end
+				#hwTempLast = #hwTemp;
+			elseif #hwState == 2 && #hwNextForce > 0 then
+				if @DHW_Target_Temp == 49 then
 					@SetDHWTemp = 50;
-					print('DHW Next: tank already at target');
-				else
-					$hwAction = 1;
 				end
+				if @ThreeWay_Valve_State == 1 || @Sterilization_State == 1 || (@DHW_Target_Temp == 50 && #hwTemp >= 50) then
+					#hwNextForce = 0;
+				elseif #hwNextForce >= 40 then
+					print('DHW Next: timeout');
+					#hwNextForce = 0 - (@DHW_Target_Temp == 49);
+					$hwFinish = 1;
+				else
+					if @DHW_Target_Temp == 50 && @Heatpump_State == 1 && @Operating_Mode_State == #hpModeReq && @Force_DHW_State == 0 then
+						@SetForceDHW = 1;
+						print('DHW Next: ForceDHW sent');
+					end
+					#hwNextForce = #hwNextForce + 1;
+				end
+			elseif @DHW_Target_Temp == 49 then
+				if #hwNextForce == -1 || #hwState > 0 || @ThreeWay_Valve_State == 1 then
+					@SetDHWTemp = 50;
+				elseif #cpState == 0 && @Compressor_Freq == 0 && @Sterilization_State == 0 && #hpStateReq == @Heatpump_State && #hpModeReq == @Operating_Mode_State then
+					if #hwTemp >= 50 then
+						@SetDHWTemp = 50;
+						print('DHW Next: tank already at target');
+					else
+						$hwStart = 1;
+					end
+				end
+			elseif #hwNextForce == -1 then
+				#hwNextForce = 0;
 			end
 		end
+		if $hwPeriodic == 0 && #hwState == 3 && @ThreeWay_Valve_State == 0 && @Sterilization_State == 0 then
+			$hwFinish = 1;
+		end
 	end
-	if $hwPeriodic == 0 && #hwState == 3 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 && @Sterilization_State == 0 then
-		$hwAction = 2;
-	end
-	if $hwAction == 1 then
+	if $hwStart == 1 then
 		#hwAnticipationStartTime = -1;
-		#hwAnticipation = 0;
 		#hwNextForce = 0;
 		if @DHW_Target_Temp == 49 then
 			#hwNextForce = 1;
@@ -303,40 +293,19 @@ on DHW($hwPeriodic) then
 		end
 		gpio(35, 0);
 		#hwState = 2;
-		if @Operating_Mode_State == 0 then
-			#hpModeReq = 4;
-		elseif @Operating_Mode_State == 1 then
-			#hpModeReq = 5;
-		else
-			#hpModeReq = 3;
-		end
+		#hpModeReq = 4 + (@Operating_Mode_State == 1);
 		#hpStateReq = 1;
-	elseif $hwAction == 2 || $hwAction == 3 then
-		#hpModeReq = @Operating_Mode_State;
-		if #hpModeReq == 4 || #hpModeReq == 3 then
-			#hpModeReq = 0;
-		elseif #hpModeReq == 5 then
-			#hpModeReq = 1;
-		end
-		#hpStateReq = #cpState > 0;
+	elseif $hwFinish == 1 then
+		#hpModeReq = (@Operating_Mode_State == 5 || @Operating_Mode_State == 1);
+		#hpStateReq = (#cpState > 0);
 		#hwState = 0;
 		#pcStepTime = -1;
 		#taDeltaSec = 0;
 		#taDelta = 0;
-		#hwNextForce = 0;
-		if $hwAction == 3 && @DHW_Target_Temp == 49 then
-			#hwNextForce = -1;
-		end
-	end
-	if $hwPeriodic == 1 && @Defrosting_State == 0 && ?dhwEnable then
-		if %day == (#hwSterilizationDay - 10) && %hour > 15 then
-			#hwSterilizationDay = #hwSterilizationDay - 10;
-		end
-		#hwTempLast = @DHW_Temp;
 	end
 	#hwAnticipation = 0;
-	if #hwState < 1 && @ThreeWay_Valve_State == 0 && @Sterilization_State == 0 && @Defrosting_State == 0 && ?dhwEnable && @Operating_Mode_State == 0 && #hpModeReq == 0 && #chEnable == 1 && #rtSetpoint >= 17 && %hour >= 7 && %hour <= 22 && isset(@DHW_Temp) && isset(@DHW_Target_Temp) && isset(@DHW_Heat_Delta) && @DHW_Temp > 0 then
-		#hwAnticipation = $hwScheduledAnticipation || (#hwAnticipationStartTime >= 0 && #Time >= #hwAnticipationStartTime && #Time < #hwAnticipationStartTime + 90);
+	if #hwState < 1 && @ThreeWay_Valve_State == 0 && @Sterilization_State == 0 && @Defrosting_State == 0 && ?dhwEnable && @Operating_Mode_State == 0 && #hpModeReq == 0 && #chEnable == 1 && #rtSetpoint >= 17 && %hour >= 7 && %hour <= 22 then
+		#hwAnticipation = ((%hour == 12 || %hour == 13) && $hwStartHour == 13 && $hwScheduleEligible) || (#hwAnticipationStartTime >= 0 && #Time >= #hwAnticipationStartTime && #Time < #hwAnticipationStartTime + 90);
 	end
 end
 
@@ -346,7 +315,7 @@ on timer=6 then
 	$puMaxDuty = 102 - 4 * @Heat_Delta;
 	if @ThreeWay_Valve_State == 1 then
 		$puMaxDuty = 140;
-		if (@Sterilization_State == 0 && @DHW_Temp > @DHW_Target_Temp) || (@Sterilization_State == 1 && @DHW_Temp > 57) then
+		if (@Sterilization_State == 0 && #hwTemp > @DHW_Target_Temp) || (@Sterilization_State == 1 && #hwTemp > 57) then
 			$puMaxDuty = $puMaxDuty - 10;
 		end
 	elseif @Operating_Mode_State == 1 then
@@ -410,31 +379,26 @@ on timer=8 then
 	?outletTemp = round(@Main_Outlet_Temp);
 	?inletTemp = round(@Main_Inlet_Temp);
 	?outsideTemp = round(#hpOutsideTemp);
-	?dhwTemp = round(@DHW_Temp);
 	?dhwSetpoint = @DHW_Target_Temp;
 	#clEnable = min(max(#clEnable + 0.2 * (?CoolingEnable - 0.5), 0), 1);
 	#rtSetpoint = min(max(?roomTempSet, 10), 22);
 	#rtTemp = ?roomTemp;
 	#rtDelta = #rtTemp - #rtSetpoint;
-	if isset(@DHW_Temp) && @DHW_Temp > 0 && isset(@DHW_Target_Temp) && isset(@DHW_Heat_Delta) then
-		$hwTempPrev = #hwTemp;
-		if isset(#hwTemp) && #hwTemp > 0 then
-			#hwTemp = (#hwTemp * 19 + @DHW_Temp) / 20;
-		else
-			#hwTemp = @DHW_Temp;
-		end
-		$hwTrigger = @DHW_Target_Temp + @DHW_Heat_Delta - 5;
-		if @DHW_Target_Temp == 49 then
-			$hwTrigger = $hwTrigger + 1;
-		end
-		if #hwState >= 1 || @ThreeWay_Valve_State != 0 || @Sterilization_State != 0 || ?dhwEnable == 0 || #hwTemp > $hwTrigger + 1.8 || (#hwAnticipationStartTime >= 0 && #Time >= #hwAnticipationStartTime + 90) then
-			#hwAnticipationStartTime = -1;
-		elseif #hwAnticipationStartTime < 0 && %hour >= 5 && %hour < 19 && isset($hwTempPrev) && $hwTempPrev > $hwTrigger + 1.2 && #hwTemp <= $hwTrigger + 1.2 && @DHW_Temp == $hwTrigger + 1 then
-			#hwAnticipationStartTime = #Time + 180;
-		end
+	$hwTempPrev = #hwTemp;
+	if #hwState >= 1 || @ThreeWay_Valve_State == 1 || @Sterilization_State == 1 then
+		#hwTemp = @DHW_Temp;
 	else
-		#hwTemp = -1;
+		#hwTemp = max(min(#hwTemp, @DHW_Temp), @DHW_Temp - 1);
+	end
+	?dhwTemp = #hwTemp;
+	$hwTrigger = @DHW_Target_Temp + @DHW_Heat_Delta - 5;
+	if @DHW_Target_Temp == 49 then
+		$hwTrigger = $hwTrigger + 1;
+	end
+	if #hwState >= 1 || @ThreeWay_Valve_State != 0 || @Sterilization_State != 0 || ?dhwEnable == 0 || #hwTemp > $hwTrigger + 1 || (#hwAnticipationStartTime >= 0 && #Time >= #hwAnticipationStartTime + 90) then
 		#hwAnticipationStartTime = -1;
+	elseif #hwAnticipationStartTime < 0 && %hour >= 5 && %hour < 19 && $hwTempPrev > $hwTrigger + 1 && #hwTemp == $hwTrigger + 1 then
+		#hwAnticipationStartTime = #Time + 180;
 	end
 	$rtStopThreshold = #rtUpperThreshold;
 	if gpio(36) == 1 || #hwAnticipation == 1 then
@@ -527,7 +491,7 @@ on timer=9 then
 	$pcIMax = 5;
 	$pcMin = -5;
 	$pcMax = 5;
-	if isset(?roomTemp) && isset(#rtTemp) && #rtTemp > 0 then
+	if #rtTemp > 0 then
 		if #pcRtPrev > 0 then
 			#pcRtTrend = #pcRtTrend * (1 - $pcAlpha) + (#rtTemp - #pcRtPrev) * 12 * $pcAlpha;
 		else
@@ -535,7 +499,7 @@ on timer=9 then
 		end
 		#pcRtPrev = #rtTemp;
 		$pcD = min(max(0 - $pcKd * #pcRtTrend, -1), 1);
-		if isset(?roomTempSet) && isset(#rtSetpoint) && ?roomTempSet > 0 then
+		if ?roomTempSet > 0 && #rtSetpoint > 0 then
 			$pcError = #rtSetpoint - #rtTemp;
 			$pcP = $pcKp * $pcError;
 			if #cpState > 0 && #hpHeatingMode == 1 && #hwState < 2 && @ThreeWay_Valve_State == 0 && @Defrosting_State == 0 && #rtSetpoint >= 17 && #hwAnticipation == 0 then
