@@ -65,7 +65,7 @@ end
 --[[
 timer=1:	Startup initialization
 Purpose:	Initialize live state once the required heat-pump and OpenTherm values exist.
-Explanation:	Required HP, DHW and OpenTherm inputs are checked with isset(). If an input is missing, initialization retries after five seconds; the other periodic timers are
+Explanation:	Eight representative HP and OpenTherm inputs are checked with isset(); other inputs are assumed ready when these are present. If an input is missing, initialization retries after five seconds; the other periodic timers are
 		scheduled only on the successful branch. The current operating mode, heat-pump state, room values and baseline target are copied into controller
 		state. If the compressor is already running, state 2 and a 1999-second sentinel avoid treating it as a fresh start. A DHW valve state detected
 		at startup uses #hwState = 3. The existing timer-start order and delays are retained.
@@ -73,10 +73,9 @@ Result:		Initial # state from live inputs; schedules timers 2 through 10.
 Called by:	System#Boot after 10 seconds; retries every 5 seconds until ready.
 rule 02]]
 on timer=1 then
-	-- Do not start periodic control until the required inputs are valid.
+	-- Do not start periodic control until the eight representative inputs are available.
 	if isset(@Heatpump_State) && isset(@Operating_Mode_State) && isset(@Outside_Temp) && isset(@Z1_Heat_Request_Temp) && isset(@Compressor_Freq) &&
-		isset(?roomTempSet) && isset(?roomTemp) && isset(?chEnable) &&
-		isset(@DHW_Temp) && isset(@DHW_Target_Temp) && isset(@DHW_Heat_Delta) && isset(@ThreeWay_Valve_State) && @DHW_Temp > 0 then
+		isset(?roomTempSet) && isset(?roomTemp) && isset(?chEnable) then
 		#Time = %day * 1440 + %hour * 60 + %minute;
 		#cpStateChangeTime = #Time;
 		#chEnableChangeTime = #Time;
@@ -363,7 +362,7 @@ Explanation:	DHW(1) from timer=5 handles the 15-minute schedule, temperature-dro
 		if its readback is OFF and DHW has not started. A positive #hwNextForce counts active 30-second loops; -1 clears a failed marker without reaccepting it.
 		Common recovery maps the actual OM back to HEAT/COOL and requests HP ON only if the compressor is running. It also handles a run inherited at reload.
 		Defrost and disabled DHW pause scheduling and Next; inherited recovery is independent of DHW enable. Reuse the schedule check at noon to
-		anticipate the 13:00 run until it is initiated or the 13:00 hour ends. All DHW temperature decisions use the downward-tracking #hwTemp.
+		anticipate the 13:00 run until it is initiated or the 13:00 hour ends. All DHW temperature decisions use #hwTemp, within 1 C of the latest valid raw reading.
 rule 10]]
 on DHW($hwPeriodic) then
 	-- Local dispatch: 0 none, 1 start, 2 restore, 3 timeout restore.
@@ -599,7 +598,7 @@ end
 timer=8: 	OpenTherm and heat-pump synchronization
 Purpose:	Exchange operating values and synchronize requested heat-pump state.
 Explanation:	Publishes measured temperatures, estimated modulation and heating/DHW/ cooling status to OpenTherm. Filters the cooling request and outside
-		temperature (59/60 EMA) every 30 seconds. DHW follows the lowest valid tank reading outside DHW and actual readings during DHW or sterilization.
+		temperature (59/60 EMA) every 30 seconds. DHW follows downward tank readings with 1 C upward hysteresis outside DHW, and actual readings during DHW or sterilization.
 		Predict an early DHW run three hours after a downward crossing to one degree above its trigger. With GPIO33 = 1, room-temperature hysteresis sets #chEnable independently
 		of Evohome. Otherwise the OpenTherm ?chEnable OFF state must persist for more than 15 minutes before #chEnable is cleared. Its elapsed duration
 		is tracked with sign (+ enabled, - disabled) and a weekly wrap correction. Requests for operating mode and heat-pump ON/OFF are sent only when
@@ -619,13 +618,13 @@ on timer=8 then
 	#rtSetpoint = min(max(?roomTempSet, 10), 22);
 	#rtTemp = ?roomTemp;
 	#rtDelta = #rtTemp - #rtSetpoint;
-	-- Follow tank temperature downward outside DHW; track live readings during DHW and sterilization.
+	-- Follow tank temperature downward with 1 C upward hysteresis; track live readings during DHW and sterilization.
 	$hwTempPrev = #hwTemp;
 	if @DHW_Temp > 0 then
 		if #hwState >= 1 || @ThreeWay_Valve_State == 1 || @Sterilization_State == 1 then
 			#hwTemp = @DHW_Temp;
 		else
-			#hwTemp = min(#hwTemp, @DHW_Temp);
+			#hwTemp = max(min(#hwTemp, @DHW_Temp), @DHW_Temp - 1);
 		end
 	end
 	?dhwTemp = #hwTemp;

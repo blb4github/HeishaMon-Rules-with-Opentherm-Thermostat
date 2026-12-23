@@ -33,7 +33,7 @@ on System#Boot then
 end
 
 on timer=1 then
-	if isset(@Heatpump_State) && isset(@Operating_Mode_State) && isset(@Outside_Temp) && isset(@Z1_Heat_Request_Temp) && isset(@Compressor_Freq) && isset(?roomTempSet) && isset(?roomTemp) && isset(?chEnable) && isset(@DHW_Temp) && isset(@DHW_Target_Temp) && isset(@DHW_Heat_Delta) && isset(@ThreeWay_Valve_State) && @DHW_Temp > 0 then
+	if isset(@Heatpump_State) && isset(@Operating_Mode_State) && isset(@Outside_Temp) && isset(@Z1_Heat_Request_Temp) && isset(@Compressor_Freq) && isset(?roomTempSet) && isset(?roomTemp) && isset(?chEnable) then
 		#Time = %day * 1440 + %hour * 60 + %minute;
 		#cpStateChangeTime = #Time;
 		#chEnableChangeTime = #Time;
@@ -416,7 +416,7 @@ on timer=8 then
 		if #hwState >= 1 || @ThreeWay_Valve_State == 1 || @Sterilization_State == 1 then
 			#hwTemp = @DHW_Temp;
 		else
-			#hwTemp = min(#hwTemp, @DHW_Temp);
+			#hwTemp = max(min(#hwTemp, @DHW_Temp), @DHW_Temp - 1);
 		end
 	end
 	?dhwTemp = #hwTemp;
