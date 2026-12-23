@@ -1,5 +1,13 @@
 # Changelog
 
+## 2612.15 — 2026-12-23 (candidate)
+
+- Replace DHW EMA with a downward-only integer tracker outside DHW and live readings during active DHW/sterilization. Ignore non-positive readings after initialization. Use #hwTemp consistently for all DHW temperature decisions, #hwTempLast, pump duty and OT publication; no rounding required. The early prediction now detects the first observed integer crossing to one degree above the trigger. Sensor jitter at 46/47 C on 23 December motivated this change; an erroneous lower positive reading remains latched until DHW or reload.
+- Schedule anticipation remains eligible at 12:00–13:59 until actual DHW initiation, loss of eligibility or ordinary heating guards; the 90-minute predicted window and existing 15-minute actual start cadence remain. Preserve PID gains, I-HOLD, TaShift and state/command paths.
+- Confine isset() to timer 1 (12 selected inputs, including DHW temp >0, target, delta and valve); initialize existing #Time to -1, use #Time >=0 for the outlet event, remove old TOP6 diagnostics, retain numeric PID validity checks.
+- Host validation using real Alpha-c0e2812 Rules engine: 18 blocks, 170/255 slots (was 174), 17,272/49,152 host mempool bytes. 13 targeted scenarios pass; 480 schedule-action comparisons against .14 with identical tank inputs match original globals and commands other than anticipation. Source equivalence verified. Device and thermal validation pending.
+
+
 ## 2612.14 — 2026-12-22 (candidate)
 
 - Add three global variables: #hwTemp (30-second 19/20 EMA), #hwAnticipationStartTime (confirmed one-degree-above-early-trigger crossing +180 minutes), #hwAnticipation (daytime heating preheat). Expiry +90 minutes; reset on day rollover, invalid inputs, reheating, DHW disable/start. Reuse the 13:00 schedule eligibility during the preceding hour. Preserve the raw tank readings and all DHW start, Next and recovery conditions.

@@ -1,5 +1,5 @@
 -- This is the maintained source file; generate a loadable version with the minify tool. https://github.com/klaashoekstra94/heishamon_rules_minify
--- Version: 2612.14 (DHW anticipation)
+-- Version: 2612.15 (simplified DHW temperature and anticipation)
 -- Requires the HeishaMon Rules build supporting more than 127 variables and GPIO33/34/35/36 configured for the intended use.
 
 --[[
@@ -24,8 +24,9 @@ Result:		Selected # state variables; starts timer=1.
 Called by:	System boot; timer=1 is first scheduled after 10 seconds.
 rule 01]]
 on System#Boot then
-	print('BLB Heishamon_rules_2612.14.lua');
+	print('BLB Heishamon_rules_2612.15.lua');
 	-- Initialize state without reading unavailable boot-time inputs.
+	#Time = -1;						-- Startup readiness sentinel
 	#chStateMin = -1;					-- Signed minutes: on > 0, off < 0
 	#chEnableChangeTime = -1;
 	#otCHOffStartTime = -1;
@@ -64,7 +65,7 @@ end
 --[[
 timer=1:	Startup initialization
 Purpose:	Initialize live state once the required heat-pump and OpenTherm values exist.
-Explanation:	Eight required inputs are checked with isset(). If an input is missing, initialization retries after five seconds; the other periodic timers are
+Explanation:	Required HP, DHW and OpenTherm inputs are checked with isset(). If an input is missing, initialization retries after five seconds; the other periodic timers are
 		scheduled only on the successful branch. The current operating mode, heat-pump state, room values and baseline target are copied into controller
 		state. If the compressor is already running, state 2 and a 1999-second sentinel avoid treating it as a fresh start. A DHW valve state detected
 		at startup uses #hwState = 3. The existing timer-start order and delays are retained.
@@ -72,9 +73,10 @@ Result:		Initial # state from live inputs; schedules timers 2 through 10.
 Called by:	System#Boot after 10 seconds; retries every 5 seconds until ready.
 rule 02]]
 on timer=1 then
-	-- Do not start periodic control until these eight required inputs are valid.
+	-- Do not start periodic control until the required inputs are valid.
 	if isset(@Heatpump_State) && isset(@Operating_Mode_State) && isset(@Outside_Temp) && isset(@Z1_Heat_Request_Temp) && isset(@Compressor_Freq) &&
-		isset(?roomTempSet) && isset(?roomTemp) && isset(?chEnable) then
+		isset(?roomTempSet) && isset(?roomTemp) && isset(?chEnable) &&
+		isset(@DHW_Temp) && isset(@DHW_Target_Temp) && isset(@DHW_Heat_Delta) && isset(@ThreeWay_Valve_State) && @DHW_Temp > 0 then
 		#Time = %day * 1440 + %hour * 60 + %minute;
 		#cpStateChangeTime = #Time;
 		#chEnableChangeTime = #Time;
@@ -97,8 +99,8 @@ on timer=1 then
 			#hwState = 3;					-- DHW already in progress at reload
 		end
 		#chEnable = ?chEnable;
-		#hwTempLast = @DHW_Temp;
 		#hwTemp = @DHW_Temp;
+		#hwTempLast = #hwTemp;
 		-- Keep the established relative startup delays and Rule ordering.
 		setTimer(2,10);
 		setTimer(3,25);
@@ -176,19 +178,14 @@ end
 --[[
 @Main_Outlet_Temp: Immediate TaShift check
 Purpose:	Apply TaShift promptly when the measured outlet temperature updates.
-Explanation:	TaShift is called only after #Time exists, avoiding execution before the initial heat-pump/OpenTherm state has been established by timer=1.
+Explanation:	TaShift is called only after #Time has been initialized, avoiding execution before the initial heat-pump/OpenTherm state has been established by timer=1.
 Result:		Calls TaShift when initialized.
 Called by:	Every @Main_Outlet_Temp update.
 rule 05]]
 on @Main_Outlet_Temp then
-    print('DEBUG TOP6: #Time = ', #Time);
-    print('DEBUG TOP6: isset(#Time) = ', isset(#Time));
-    if isset(#Time) then
-        print('DEBUG TOP6: calling TaShift');
-        TaShift();
-    else
-        print('DEBUG TOP6: TaShift skipped');
-    end
+	if #Time >= 0 then
+		TaShift();
+	end
 end
 
 
@@ -366,14 +363,14 @@ Explanation:	DHW(1) from timer=5 handles the 15-minute schedule, temperature-dro
 		if its readback is OFF and DHW has not started. A positive #hwNextForce counts active 30-second loops; -1 clears a failed marker without reaccepting it.
 		Common recovery maps the actual OM back to HEAT/COOL and requests HP ON only if the compressor is running. It also handles a run inherited at reload.
 		Defrost and disabled DHW pause scheduling and Next; inherited recovery is independent of DHW enable. Reuse the schedule check at noon to
-		anticipate the 13:00 run; combine it with the confirmed tank-cooling prediction, without changing any actual DHW start criteria.
+		anticipate the 13:00 run until it is initiated or the 13:00 hour ends. All DHW temperature decisions use the downward-tracking #hwTemp.
 rule 10]]
 on DHW($hwPeriodic) then
 	-- Local dispatch: 0 none, 1 start, 2 restore, 3 timeout restore.
 	$hwAction = 0;
 	-- Evaluate the existing schedule for normal DHW and for anticipation during the preceding hour.
 	$hwScheduledAnticipation = 0;
-	if @Defrosting_State == 0 && ?dhwEnable && ($hwPeriodic == 1 || (%hour == 12 && isset(@DHW_Temp) && isset(@DHW_Target_Temp) && isset(@DHW_Heat_Delta))) then
+	if @Defrosting_State == 0 && ?dhwEnable && ($hwPeriodic == 1 || %hour == 12 || %hour == 13) then
 		$hwStartHour = 13;
 		if (%month > 3 && %month < 9) && %hour == 8 && #hpOutsideTemp > 20 then
 			$hwStartHour = 8;
@@ -384,22 +381,22 @@ on DHW($hwPeriodic) then
 		if $hwTarget == 49 then
 			$hwTarget = 50;
 		end
-		$hwScheduleEligible = (%day == #hwSterilizationDay && @DHW_Temp < 50) || (((%day == #hwComfortDay && gpio(34) != 1) || gpio(35) == 1) && @DHW_Temp < ($hwTarget - 3)) || (@DHW_Temp < ($hwTarget + @DHW_Heat_Delta));
-		$hwScheduledAnticipation = %hour == 12 && $hwStartHour == 13 && $hwScheduleEligible;
+		$hwScheduleEligible = (%day == #hwSterilizationDay && #hwTemp < 50) || (((%day == #hwComfortDay && gpio(34) != 1) || gpio(35) == 1) && #hwTemp < ($hwTarget - 3)) || (#hwTemp < ($hwTarget + @DHW_Heat_Delta));
+		$hwScheduledAnticipation = (%hour == 12 || %hour == 13) && $hwStartHour == 13 && $hwScheduleEligible;
 	end
 	-- Slow path: regular scheduling, low-temperature and sterilization decisions.
 	if $hwPeriodic == 1 && @Defrosting_State == 0 && ?dhwEnable then
-		$hwDeepLow = @DHW_Temp <= ($hwTarget + @DHW_Heat_Delta - 10);
-		$hwLowOrDrop = @DHW_Temp <= ($hwTarget + @DHW_Heat_Delta - 5) || @DHW_Temp < (#hwTempLast - 5);
+		$hwDeepLow = #hwTemp <= ($hwTarget + @DHW_Heat_Delta - 10);
+		$hwLowOrDrop = #hwTemp <= ($hwTarget + @DHW_Heat_Delta - 5) || #hwTemp < (#hwTempLast - 5);
 		if #hwState < 1 && @ThreeWay_Valve_State == 0 && (($hwDeepLow) || (%hour >= 9 && ($hwLowOrDrop)) || (%hour == $hwStartHour && ($hwScheduleEligible))) then
 			$hwAction = 1;
 		elseif #hwState > 0 && #hwState < 3 then
 			if %day > (#hwSterilizationDay - 2) && @ThreeWay_Valve_State == 1 && #cpState > 0 && @Sterilization_State != 1 then
 				@SetForceSterilization = 1;
 				#hwSterilizationDay = #hwSterilizationDay + 10;
-			elseif #hwNextForce == 0 && @DHW_Target_Temp != 49 && @ThreeWay_Valve_State == 0 && @DHW_Temp >= @DHW_Target_Temp && @Defrosting_State == 0 && @Sterilization_State == 1 then
+			elseif #hwNextForce == 0 && @DHW_Target_Temp != 49 && @ThreeWay_Valve_State == 0 && #hwTemp >= @DHW_Target_Temp && @Defrosting_State == 0 && @Sterilization_State == 1 then
 				#hwState = 1;
-			elseif #hwNextForce == 0 && @DHW_Target_Temp != 49 && @ThreeWay_Valve_State == 0 && @DHW_Temp >= @DHW_Target_Temp && @Defrosting_State == 0 && @Sterilization_State == 0 then
+			elseif #hwNextForce == 0 && @DHW_Target_Temp != 49 && @ThreeWay_Valve_State == 0 && #hwTemp >= @DHW_Target_Temp && @Defrosting_State == 0 && @Sterilization_State == 0 then
 				$hwAction = 2;
 			end
 		end
@@ -410,7 +407,7 @@ on DHW($hwPeriodic) then
 			if @DHW_Target_Temp == 49 then
 				@SetDHWTemp = 50;
 			end
-			if @ThreeWay_Valve_State == 1 || @Sterilization_State == 1 || (@DHW_Target_Temp == 50 && @DHW_Temp >= 50) then
+			if @ThreeWay_Valve_State == 1 || @Sterilization_State == 1 || (@DHW_Target_Temp == 50 && #hwTemp >= 50) then
 				#hwNextForce = 0;
 			elseif #hwNextForce >= 40 then
 				print('DHW Next: timeout');
@@ -432,8 +429,8 @@ on DHW($hwPeriodic) then
 		elseif @DHW_Target_Temp == 49 then
 			if #hwState > 0 || @ThreeWay_Valve_State == 1 then
 				@SetDHWTemp = 50;
-			elseif isset(@DHW_Temp) && #cpState == 0 && @Compressor_Freq == 0 && @Sterilization_State == 0 && #hpStateReq == @Heatpump_State && #hpModeReq == @Operating_Mode_State then
-				if @DHW_Temp >= 50 then
+			elseif #cpState == 0 && @Compressor_Freq == 0 && @Sterilization_State == 0 && #hpStateReq == @Heatpump_State && #hpModeReq == @Operating_Mode_State then
+				if #hwTemp >= 50 then
 					@SetDHWTemp = 50;
 					print('DHW Next: tank already at target');
 				else
@@ -489,13 +486,12 @@ on DHW($hwPeriodic) then
 		if %day == (#hwSterilizationDay -10) && %hour > 15 then
 			#hwSterilizationDay = #hwSterilizationDay - 10;
 		end
-		#hwTempLast = @DHW_Temp;
+		#hwTempLast = #hwTemp;
 	end
 	-- Preheat only during normal daytime heating demand; never request a compressor start here.
 	#hwAnticipation = 0;
 	if #hwState < 1 && @ThreeWay_Valve_State == 0 && @Sterilization_State == 0 && @Defrosting_State == 0 && ?dhwEnable &&
-		@Operating_Mode_State == 0 && #hpModeReq == 0 && #chEnable == 1 && #rtSetpoint >= 17 && %hour >= 7 && %hour <= 22 &&
-		isset(@DHW_Temp) && isset(@DHW_Target_Temp) && isset(@DHW_Heat_Delta) && @DHW_Temp > 0 then
+		@Operating_Mode_State == 0 && #hpModeReq == 0 && #chEnable == 1 && #rtSetpoint >= 17 && %hour >= 7 && %hour <= 22 then
 		#hwAnticipation = $hwScheduledAnticipation || (#hwAnticipationStartTime >= 0 && #Time >= #hwAnticipationStartTime &&
 			#Time < #hwAnticipationStartTime + 90);
 	end
@@ -518,7 +514,7 @@ on timer=6 then
 	-- DHW circulation requires high pump duty but less duty near completion.
 	if @ThreeWay_Valve_State == 1 then
 		$puMaxDuty = 140;												-- DHW circulation
-		if (@Sterilization_State == 0 && @DHW_Temp > @DHW_Target_Temp) || (@Sterilization_State == 1 && @DHW_Temp > 57) then
+		if (@Sterilization_State == 0 && #hwTemp > @DHW_Target_Temp) || (@Sterilization_State == 1 && #hwTemp > 57) then
 			$puMaxDuty = $puMaxDuty - 10;
 		end
 	-- Cooling uses a fixed maximum pump duty.
@@ -603,8 +599,8 @@ end
 timer=8: 	OpenTherm and heat-pump synchronization
 Purpose:	Exchange operating values and synchronize requested heat-pump state.
 Explanation:	Publishes measured temperatures, estimated modulation and heating/DHW/ cooling status to OpenTherm. Filters the cooling request and outside
-		temperature (59/60 EMA) and DHW tank temperature (19/20 EMA) every 30 seconds. Predict a deep-low DHW run three hours after a confirmed
-		one-degree-above-trigger crossing. With GPIO33 = 1, room-temperature hysteresis sets #chEnable independently
+		temperature (59/60 EMA) every 30 seconds. DHW follows the lowest valid tank reading outside DHW and actual readings during DHW or sterilization.
+		Predict an early DHW run three hours after a downward crossing to one degree above its trigger. With GPIO33 = 1, room-temperature hysteresis sets #chEnable independently
 		of Evohome. Otherwise the OpenTherm ?chEnable OFF state must persist for more than 15 minutes before #chEnable is cleared. Its elapsed duration
 		is tracked with sign (+ enabled, - disabled) and a weekly wrap correction. Requests for operating mode and heat-pump ON/OFF are sent only when
 		needed. During a detected external DHW run (#hwState = 3), HP state is not overwritten.
@@ -617,36 +613,33 @@ on timer=8 then
 	?outletTemp = round(@Main_Outlet_Temp);
 	?inletTemp = round(@Main_Inlet_Temp);
 	?outsideTemp = round(#hpOutsideTemp);
-	?dhwTemp = round(@DHW_Temp);
 	?dhwSetpoint = @DHW_Target_Temp;
 	-- Linear filter cooling requests to suppress short glitches.
 	#clEnable = min(max(#clEnable + 0.2 * (?CoolingEnable - 0.5), 0), 1);
 	#rtSetpoint = min(max(?roomTempSet, 10), 22);
 	#rtTemp = ?roomTemp;
 	#rtDelta = #rtTemp - #rtSetpoint;
-	-- Smooth quantized tank readings; detect a confirmed fall to 1 C above the early DHW trigger.
-	if isset(@DHW_Temp) && @DHW_Temp > 0 && isset(@DHW_Target_Temp) && isset(@DHW_Heat_Delta) then
-		$hwTempPrev = #hwTemp;
-		if isset(#hwTemp) && #hwTemp > 0 then
-			#hwTemp = (#hwTemp * 19 + @DHW_Temp) / 20;
-		else
+	-- Follow tank temperature downward outside DHW; track live readings during DHW and sterilization.
+	$hwTempPrev = #hwTemp;
+	if @DHW_Temp > 0 then
+		if #hwState >= 1 || @ThreeWay_Valve_State == 1 || @Sterilization_State == 1 then
 			#hwTemp = @DHW_Temp;
+		else
+			#hwTemp = min(#hwTemp, @DHW_Temp);
 		end
-		$hwTrigger = @DHW_Target_Temp + @DHW_Heat_Delta - 5;
-		if @DHW_Target_Temp == 49 then
-			$hwTrigger = $hwTrigger + 1;
-		end
-		-- Cancel on expiry, reheating, or an active DHW run. The day window avoids clock rollover.
-		if #hwState >= 1 || @ThreeWay_Valve_State != 0 || @Sterilization_State != 0 || ?dhwEnable == 0 ||
-			#hwTemp > $hwTrigger + 1.8 || (#hwAnticipationStartTime >= 0 && #Time >= #hwAnticipationStartTime + 90) then
-			#hwAnticipationStartTime = -1;
-		elseif #hwAnticipationStartTime < 0 && %hour >= 5 && %hour < 19 && isset($hwTempPrev) &&
-			$hwTempPrev > $hwTrigger + 1.2 && #hwTemp <= $hwTrigger + 1.2 && @DHW_Temp == $hwTrigger + 1 then
-			#hwAnticipationStartTime = #Time + 180;
-		end
-	else
-		#hwTemp = -1;
+	end
+	?dhwTemp = #hwTemp;
+	-- Detect the first observed one-degree-above-trigger reading; the 49 C marker represents 50 C.
+	$hwTrigger = @DHW_Target_Temp + @DHW_Heat_Delta - 5;
+	if @DHW_Target_Temp == 49 then
+		$hwTrigger = $hwTrigger + 1;
+	end
+	if #hwState >= 1 || @ThreeWay_Valve_State != 0 || @Sterilization_State != 0 || ?dhwEnable == 0 ||
+		#hwTemp > $hwTrigger + 1 || (#hwAnticipationStartTime >= 0 && #Time >= #hwAnticipationStartTime + 90) then
 		#hwAnticipationStartTime = -1;
+	elseif #hwAnticipationStartTime < 0 && %hour >= 5 && %hour < 19 &&
+		$hwTempPrev > $hwTrigger + 1 && #hwTemp == $hwTrigger + 1 then
+		#hwAnticipationStartTime = #Time + 180;
 	end
 	$rtStopThreshold = #rtUpperThreshold;
 	if gpio(36) == 1 || #hwAnticipation == 1 then
@@ -764,7 +757,7 @@ on timer=9 then
 	$pcMin = -5;
 	$pcMax = 5;
 	-- D depends only on valid room temperature, not on the operating mode.
-	if isset(?roomTemp) && isset(#rtTemp) && #rtTemp > 0 then
+	if #rtTemp > 0 then
 		if #pcRtPrev > 0 then
 			#pcRtTrend = #pcRtTrend * (1 - $pcAlpha) + (#rtTemp - #pcRtPrev) * 12 * $pcAlpha;
 		else
@@ -773,7 +766,7 @@ on timer=9 then
 		#pcRtPrev = #rtTemp;
 		$pcD = min(max(0 - $pcKd * #pcRtTrend, -1), 1);
 		-- P and total correction require a valid setpoint.
-		if isset(?roomTempSet) && isset(#rtSetpoint) && ?roomTempSet > 0 then
+		if ?roomTempSet > 0 && #rtSetpoint > 0 then
 			$pcError = #rtSetpoint - #rtTemp;
 			$pcP = $pcKp * $pcError;
 			-- Integral hold unless the compressor is running for space heating with a normal room setpoint.
