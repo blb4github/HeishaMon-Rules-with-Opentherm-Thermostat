@@ -39,8 +39,8 @@ on System#Boot then
 	#hwAnticipationStartTime = -1;
 	#hwAnticipation = 0;
 	#hwComfortDay = 4;					-- Optional comfort-day DHW check
-	#hwState = -1;					-- 0 idle, 1 finishing, 2 Rules DHW, 3 detected DHW
-	#hwNextForce = 0;				-- 0 idle, 1..40 pending, -1 marker clear after timeout
+	#hwState = -1;						-- 0 idle, 1 finishing, 2 Rules DHW, 3 detected DHW
+	#hwNextForce = 0;					-- 0 idle, 1..40 pending, -1 marker clear after timeout
 	#hwSterilizationDay = 7;				-- Saturday by default
 	#hpHeatingMode = -1;
 	#qmReq = -1;						-- Requested quiet-mode level
@@ -56,8 +56,7 @@ on System#Boot then
 	-- Default to autonomous weekly comfort; clear temporary overrides.
 	gpio(34, 0);						-- gpio 34 functions as ComfortSkip, it will suppress the default Wednesday DHW comfort check/run
 	gpio(35, 0);						-- gpio 35 functions as ComfortExtra, it will enable a DHW comfort check/run on any day 
-
-	gpio(36, 0);								-- Schedule Anticipation: default to normal comfort margins
+	gpio(36, 0);						-- gpio 36 functions as Schedule Anticipation; default to normal comfort margins
 	setTimer(1,10);
 end
 
