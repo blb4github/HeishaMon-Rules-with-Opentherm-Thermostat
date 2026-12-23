@@ -129,12 +129,6 @@ Called by:	Scheduled from timer=1 after 10 seconds; repeats every 60 seconds.
 rule 03]]
 on timer=2 then
 	setTimer(2,60);
-	-- Clear yesterday's skip and DHW prediction before updating the day-relative clock.
-	if floor(#Time / 1440) != %day then
-		gpio(34, 0);
-		#hwAnticipationStartTime = -1;
-		#hwAnticipation = 0;
-	end
 	#Time = %day * 1440 + %hour * 60 + %minute;
 	-- Correct the elapsed duration for the wrap at the end of a week.
 	$cpElapsedMin = (#Time - #cpStateChangeTime + 10080) % 10080;
@@ -357,96 +351,95 @@ end
 --[[
 DHW($hwPeriodic): domestic hot water and sterilization
 Purpose:	Centralize DHW scheduling, Next and live-state recovery.
-Explanation:	DHW(1) from timer=5 handles the 15-minute schedule, temperature-drop tracking, sterilization and ordinary completion. DHW(0) from timer=8
-		handles the 49 C marker and one overall Next timeout. Timer=8 already retries OM/HP commands. ForceDHW is retried at most once per two minutes
-		if its readback is OFF and DHW has not started. A positive #hwNextForce counts active 30-second loops; -1 clears a failed marker without reaccepting it.
-		Common recovery maps the actual OM back to HEAT/COOL and requests HP ON only if the compressor is running. It also handles a run inherited at reload.
-		Defrost and disabled DHW pause scheduling and Next; inherited recovery is independent of DHW enable. Reuse the schedule check at noon to
-		anticipate the 13:00 run until it is initiated or the 13:00 hour ends. All DHW temperature decisions use #hwTemp, within 1 C of the latest valid raw reading.
+Explanation:	DHW(1) from timer=5 handles planning, sterilization, ordinary completion and the tank sample. DHW(0) from timer=8
+		handles Next, including target/ForceDHW retry every 30 seconds if required, its 40-cycle timeout, and inherited recovery.
+		Both paths share start/finish and schedule anticipation. OM is HEAT or COOL, with DHW added at start and removed at finish.
+		Defrost and disabled DHW pause scheduling and Next; inherited recovery is independent of DHW enable.
+		All DHW temperature decisions use #hwTemp; assume valid live inputs after timer 1.
 rule 10]]
 on DHW($hwPeriodic) then
-	-- Local dispatch: 0 none, 1 start, 2 restore, 3 timeout restore.
-	$hwAction = 0;
-	-- Evaluate the existing schedule for normal DHW and for anticipation during the preceding hour.
-	$hwScheduledAnticipation = 0;
-	if @Defrosting_State == 0 && ?dhwEnable && ($hwPeriodic == 1 || %hour == 12 || %hour == 13) then
-		$hwStartHour = 13;
-		if (%month > 3 && %month < 9) && %hour == 8 && #hpOutsideTemp > 20 then
-			$hwStartHour = 8;
-		elseif #hpOutsideTemp < 4 then
-			$hwStartHour = 0;
-		end
-		$hwTarget = @DHW_Target_Temp;
-		if $hwTarget == 49 then
-			$hwTarget = 50;
-		end
-		$hwScheduleEligible = (%day == #hwSterilizationDay && #hwTemp < 50) || (((%day == #hwComfortDay && gpio(34) != 1) || gpio(35) == 1) && #hwTemp < ($hwTarget - 3)) || (#hwTemp < ($hwTarget + @DHW_Heat_Delta));
-		$hwScheduledAnticipation = (%hour == 12 || %hour == 13) && $hwStartHour == 13 && $hwScheduleEligible;
+	$hwStart = 0;
+	$hwFinish = 0;
+	-- Calculate the normal schedule for both the 15-minute check and anticipation.
+	$hwTarget = @DHW_Target_Temp;
+	if $hwTarget == 49 then
+		$hwTarget = 50;
 	end
-	-- Slow path: regular scheduling, low-temperature and sterilization decisions.
-	if $hwPeriodic == 1 && @Defrosting_State == 0 && ?dhwEnable then
-		$hwDeepLow = #hwTemp <= ($hwTarget + @DHW_Heat_Delta - 10);
-		$hwLowOrDrop = #hwTemp <= ($hwTarget + @DHW_Heat_Delta - 5) || #hwTemp < (#hwTempLast - 5);
-		if #hwState < 1 && @ThreeWay_Valve_State == 0 && (($hwDeepLow) || (%hour >= 9 && ($hwLowOrDrop)) || (%hour == $hwStartHour && ($hwScheduleEligible))) then
-			$hwAction = 1;
-		elseif #hwState > 0 && #hwState < 3 then
-			if %day > (#hwSterilizationDay - 2) && @ThreeWay_Valve_State == 1 && #cpState > 0 && @Sterilization_State != 1 then
-				@SetForceSterilization = 1;
-				#hwSterilizationDay = #hwSterilizationDay + 10;
-			elseif #hwNextForce == 0 && @DHW_Target_Temp != 49 && @ThreeWay_Valve_State == 0 && #hwTemp >= @DHW_Target_Temp && @Defrosting_State == 0 && @Sterilization_State == 1 then
-				#hwState = 1;
-			elseif #hwNextForce == 0 && @DHW_Target_Temp != 49 && @ThreeWay_Valve_State == 0 && #hwTemp >= @DHW_Target_Temp && @Defrosting_State == 0 && @Sterilization_State == 0 then
-				$hwAction = 2;
-			end
-		end
+	$hwStartHour = 13;
+	if (%month > 3 && %month < 9) && %hour == 8 && #hpOutsideTemp > 20 then
+		$hwStartHour = 8;
+	elseif #hpOutsideTemp < 4 then
+		$hwStartHour = 0;
 	end
-	-- Fast path: accept the marker and retry unconfirmed commands on subsequent cycles.
-	if $hwPeriodic == 0 && @Defrosting_State == 0 && ?dhwEnable then
-		if #hwState == 2 && #hwNextForce > 0 then
-			if @DHW_Target_Temp == 49 then
-				@SetDHWTemp = 50;
-			end
-			if @ThreeWay_Valve_State == 1 || @Sterilization_State == 1 || (@DHW_Target_Temp == 50 && #hwTemp >= 50) then
-				#hwNextForce = 0;
-			elseif #hwNextForce >= 40 then
-				print('DHW Next: timeout');
-				$hwAction = 3;
-			else
-				if @DHW_Target_Temp == 50 && @Heatpump_State == 1 && @Operating_Mode_State == #hpModeReq &&
-					@Force_DHW_State == 0 && #hwNextForce % 4 == 1 then
-					@SetForceDHW = 1;
-					print('DHW Next: ForceDHW sent');
+	$hwScheduleEligible = (%day == #hwSterilizationDay && #hwTemp < 50) ||
+		(((%day == #hwComfortDay && gpio(34) != 1) || gpio(35) == 1) && #hwTemp < ($hwTarget - 3)) ||
+		(#hwTemp < ($hwTarget + @DHW_Heat_Delta));
+	if @Defrosting_State == 0 then
+		if ?dhwEnable then
+			if $hwPeriodic == 1 then
+				-- Regular schedule, extra temperature-triggered DHW and sterilization.
+				$hwDeepLow = #hwTemp <= ($hwTarget + @DHW_Heat_Delta - 10);
+				$hwLowOrDrop = #hwTemp <= ($hwTarget + @DHW_Heat_Delta - 5) || #hwTemp < (#hwTempLast - 5);
+				if #hwState < 1 && @ThreeWay_Valve_State == 0 &&
+					($hwDeepLow || (%hour >= 9 && $hwLowOrDrop) || (%hour == $hwStartHour && $hwScheduleEligible)) then
+					$hwStart = 1;
+				elseif #hwState > 0 && #hwState < 3 then
+					if %day > (#hwSterilizationDay - 2) && @ThreeWay_Valve_State == 1 && #cpState > 0 && @Sterilization_State != 1 then
+						@SetForceSterilization = 1;
+						#hwSterilizationDay = #hwSterilizationDay + 10;
+					elseif #hwNextForce == 0 && @DHW_Target_Temp != 49 && @ThreeWay_Valve_State == 0 && #hwTemp >= @DHW_Target_Temp then
+						if @Sterilization_State == 1 then
+							#hwState = 1;
+						else
+							$hwFinish = 1;
+						end
+					end
 				end
-				#hwNextForce = #hwNextForce + 1;
-			end
-		elseif #hwNextForce == -1 then
-			if @DHW_Target_Temp == 49 then
-				@SetDHWTemp = 50;
-			else
-				#hwNextForce = 0;
-			end
-		elseif @DHW_Target_Temp == 49 then
-			if #hwState > 0 || @ThreeWay_Valve_State == 1 then
-				@SetDHWTemp = 50;
-			elseif #cpState == 0 && @Compressor_Freq == 0 && @Sterilization_State == 0 && #hpStateReq == @Heatpump_State && #hpModeReq == @Operating_Mode_State then
-				if #hwTemp >= 50 then
+				if %day == (#hwSterilizationDay - 10) && %hour > 15 then
+					#hwSterilizationDay = #hwSterilizationDay - 10;
+				end
+				#hwTempLast = #hwTemp;
+			-- DHW Next: one fast-loop timeout and retry until confirmed.
+			elseif #hwState == 2 && #hwNextForce > 0 then
+				if @DHW_Target_Temp == 49 then
 					@SetDHWTemp = 50;
-					print('DHW Next: tank already at target');
-				else
-					$hwAction = 1;
 				end
+				if @ThreeWay_Valve_State == 1 || @Sterilization_State == 1 || (@DHW_Target_Temp == 50 && #hwTemp >= 50) then
+					#hwNextForce = 0;
+				elseif #hwNextForce >= 40 then
+					print('DHW Next: timeout');
+					#hwNextForce = 0 - (@DHW_Target_Temp == 49);
+					$hwFinish = 1;
+				else
+					if @DHW_Target_Temp == 50 && @Heatpump_State == 1 && @Operating_Mode_State == #hpModeReq && @Force_DHW_State == 0 then
+						@SetForceDHW = 1;
+						print('DHW Next: ForceDHW sent');
+					end
+					#hwNextForce = #hwNextForce + 1;
+				end
+			elseif @DHW_Target_Temp == 49 then
+				if #hwNextForce == -1 || #hwState > 0 || @ThreeWay_Valve_State == 1 then
+					@SetDHWTemp = 50;
+				elseif #cpState == 0 && @Compressor_Freq == 0 && @Sterilization_State == 0 && #hpStateReq == @Heatpump_State && #hpModeReq == @Operating_Mode_State then
+					if #hwTemp >= 50 then
+						@SetDHWTemp = 50;
+						print('DHW Next: tank already at target');
+					else
+						$hwStart = 1;
+					end
+				end
+			elseif #hwNextForce == -1 then
+				#hwNextForce = 0;
 			end
 		end
+		-- Recover an inherited run even when DHW is disabled.
+		if $hwPeriodic == 0 && #hwState == 3 && @ThreeWay_Valve_State == 0 && @Sterilization_State == 0 then
+			$hwFinish = 1;
+		end
 	end
-	-- An inherited run can finish independently of the DHW enable input.
-	if $hwPeriodic == 0 && #hwState == 3 && @ThreeWay_Valve_State == 0 &&
-		@Defrosting_State == 0 && @Sterilization_State == 0 then
-		$hwAction = 2;
-	end
-	-- Shared start and restoration paths.
-	if $hwAction == 1 then
+	-- One start and one finish path for HEAT and COOL.
+	if $hwStart == 1 then
 		#hwAnticipationStartTime = -1;
-		#hwAnticipation = 0;
 		#hwNextForce = 0;
 		if @DHW_Target_Temp == 49 then
 			#hwNextForce = 1;
@@ -455,44 +448,22 @@ on DHW($hwPeriodic) then
 		end
 		gpio(35, 0);
 		#hwState = 2;
-		if @Operating_Mode_State == 0 then
-			#hpModeReq = 4;
-		elseif @Operating_Mode_State == 1 then
-			#hpModeReq = 5;
-		else
-			#hpModeReq = 3;
-		end
+		#hpModeReq = 4 + (@Operating_Mode_State == 1);
 		#hpStateReq = 1;
-	elseif $hwAction == 2 || $hwAction == 3 then
-		#hpModeReq = @Operating_Mode_State;
-		if #hpModeReq == 4 || #hpModeReq == 3 then
-			#hpModeReq = 0;
-		elseif #hpModeReq == 5 then
-			#hpModeReq = 1;
-		end
-		#hpStateReq = #cpState > 0;
+	elseif $hwFinish == 1 then
+		#hpModeReq = (@Operating_Mode_State == 5 || @Operating_Mode_State == 1);
+		#hpStateReq = (#cpState > 0);
 		#hwState = 0;
 		#pcStepTime = -1;
 		#taDeltaSec = 0;
 		#taDelta = 0;
-		#hwNextForce = 0;
-		if $hwAction == 3 && @DHW_Target_Temp == 49 then
-			#hwNextForce = -1;
-		end
 	end
-	if $hwPeriodic == 1 && @Defrosting_State == 0 && ?dhwEnable then
-		-- Preserve the regular 15-minute tank sample and weekly reset after dispatch.
-		if %day == (#hwSterilizationDay -10) && %hour > 15 then
-			#hwSterilizationDay = #hwSterilizationDay - 10;
-		end
-		#hwTempLast = #hwTemp;
-	end
-	-- Preheat only during normal daytime heating demand; never request a compressor start here.
+	-- Re-evaluate anticipation after start/finish; never request a compressor start here.
 	#hwAnticipation = 0;
 	if #hwState < 1 && @ThreeWay_Valve_State == 0 && @Sterilization_State == 0 && @Defrosting_State == 0 && ?dhwEnable &&
 		@Operating_Mode_State == 0 && #hpModeReq == 0 && #chEnable == 1 && #rtSetpoint >= 17 && %hour >= 7 && %hour <= 22 then
-		#hwAnticipation = $hwScheduledAnticipation || (#hwAnticipationStartTime >= 0 && #Time >= #hwAnticipationStartTime &&
-			#Time < #hwAnticipationStartTime + 90);
+		#hwAnticipation = ((%hour == 12 || %hour == 13) && $hwStartHour == 13 && $hwScheduleEligible) ||
+			(#hwAnticipationStartTime >= 0 && #Time >= #hwAnticipationStartTime && #Time < #hwAnticipationStartTime + 90);
 	end
 end
 
@@ -620,12 +591,10 @@ on timer=8 then
 	#rtDelta = #rtTemp - #rtSetpoint;
 	-- Follow tank temperature downward with 1 C upward hysteresis; track live readings during DHW and sterilization.
 	$hwTempPrev = #hwTemp;
-	if @DHW_Temp > 0 then
-		if #hwState >= 1 || @ThreeWay_Valve_State == 1 || @Sterilization_State == 1 then
-			#hwTemp = @DHW_Temp;
-		else
-			#hwTemp = max(min(#hwTemp, @DHW_Temp), @DHW_Temp - 1);
-		end
+	if #hwState >= 1 || @ThreeWay_Valve_State == 1 || @Sterilization_State == 1 then
+		#hwTemp = @DHW_Temp;
+	else
+		#hwTemp = max(min(#hwTemp, @DHW_Temp), @DHW_Temp - 1);
 	end
 	?dhwTemp = #hwTemp;
 	-- Detect the first observed one-degree-above-trigger reading; the 49 C marker represents 50 C.
