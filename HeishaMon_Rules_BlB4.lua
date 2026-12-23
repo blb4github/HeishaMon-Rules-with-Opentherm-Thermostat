@@ -27,7 +27,6 @@ on System#Boot then
 	#pcStepTime = -1;
 	gpio(34, 0);
 	gpio(35, 0);
-
 	gpio(36, 0);
 	setTimer(1,10);
 end
